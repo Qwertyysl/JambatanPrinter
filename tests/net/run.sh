@@ -72,15 +72,16 @@ if [ $MODE = relay ]; then
     sleep 1; kill -0 $! || { cat "$T/relay.out"; exit 1; }; ENV="JAMBATAN_RELAY=http://10.3.0.1:3340"
 elif [ $MODE = public ]; then
     plug $H a 10.1.0.2; plug $C b 10.2.0.2; ENV="JAMBATAN_RELAY=public"
-    ip link add jup type veth peer name up netns $R
-    ip addr add 10.9.0.1/30 dev jup; ip link set jup up; ip -n $R addr add 10.9.0.2/30 dev up; ip -n $R link set up up
+    ip link add jup type veth peer name out0 netns $R
+    ip addr add 10.9.0.1/30 dev jup; ip link set jup up; ip -n $R addr add 10.9.0.2/30 dev out0; ip -n $R link set out0 up
     ip -n $R route add default via 10.9.0.1; ip netns exec $R sysctl -qw net.ipv4.ip_forward=1; sysctl -qw net.ipv4.ip_forward=1
     iptables -t nat -A POSTROUTING -s 10.9.0.2 -j MASQUERADE
     iptables -I FORWARD -s 10.9.0.2 -j ACCEPT; iptables -I FORWARD -d 10.9.0.2 -j ACCEPT
-    ip netns exec $R iptables -t nat -A POSTROUTING -o up -j MASQUERADE
+    ip netns exec $R iptables -t nat -A POSTROUTING -o out0 -j MASQUERADE
     ip netns exec $R iptables -A FORWARD -i bra -o brb -j DROP; ip netns exec $R iptables -A FORWARD -i brb -o bra -j DROP
-    ip netns exec $R iptables -A FORWARD -p udp ! --dport 53 -o up -j DROP
-    for n in $H $C; do mkdir -p /etc/netns/$n; echo "nameserver 8.8.8.8" > /etc/netns/$n/resolv.conf; done
+    ip netns exec $R iptables -A FORWARD -p udp ! --dport 53 -o out0 -j DROP
+    for n in $H $C; do mkdir -p /etc/netns/$n; echo "nameserver 8.8.8.8" > /etc/netns/$n/resolv.conf
+        ip netns exec $n curl -sS --max-time 20 -o /dev/null https://euc1-1.relay.n0.iroh.link/ping || { log "no internet for $n"; exit 1; }; done
 else plug $H a 10.1.0.2; plug $C a 10.1.0.3; fi
 start $H host host; exec 8> "$T/host.in"
 start $C client client; exec 9> "$T/client.in"
@@ -119,6 +120,6 @@ else
     plug $C a 10.1.0.45; page "client followed" 25 local
 fi
 D=$(cat "$T"/host/paper/*/job.json | grep -o '"document": *"[0-9]*"' | sort | uniq -d)
-[ -z "$D" ] && log "ok   every page came out once" || { log "FAIL printed twice: $D"; FAIL=1; }
+[ -z "$D" ] && [ $FAIL = 0 ] && log "ok   every page came out once" || { [ -n "$D" ] && log "FAIL printed twice: $D"; FAIL=1; }
 if [ $FAIL = 1 ]; then tail -20 "$T/client.out" | cut -c1-300; for f in client host; do echo "--- $f"; tail -n 15 "$T/$f.err" | cut -c1-250; done; fi
 exit $FAIL
