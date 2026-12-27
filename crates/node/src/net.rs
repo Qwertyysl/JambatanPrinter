@@ -9,6 +9,7 @@ use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use jambatan_core::proto::ALPN;
 use n0_future::StreamExt;
+use noq_proto::congestion::Bbr3Config;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
@@ -35,6 +36,10 @@ async fn bind(n: &Inner, port: u16) -> Result<Endpoint> {
         }
     };
     let transport = QuicTransportConfig::builder()
+        // The usual control, CUBIC, takes every lost packet for a full line
+        // and slows down. On weak Wi-Fi or mobile data a long document then
+        // needs several times as long as the line does.
+        .congestion_controller_factory(Arc::new(Bbr3Config::default()))
         .max_idle_timeout(Some(Duration::from_secs(10).try_into()?))
         .keep_alive_interval(Duration::from_secs(3))
         // A path that went silent, because the other side has a new address,

@@ -415,7 +415,7 @@ async fn refresh(n: &Arc<Inner>, id: &str, conn: &Connection) -> Result<()> {
 /// Sends what is in the outbox for one host, oldest first.
 async fn deliver(n: Arc<Inner>, host: String, conn: Connection, work: Arc<Notify>) {
     loop {
-        let mut again = false;
+        let (mut again, mut cancelled) = (false, false);
         let todo: Vec<Item> = {
             let items = lock(&n.client.items);
             let mut v: Vec<Item> = items.values().filter(|i| i.job.host_id == host && !i.job.state.is_final()).cloned().collect();
@@ -440,6 +440,10 @@ async fn deliver(n: Arc<Inner>, host: String, conn: Connection, work: Arc<Notify
             }
             if let Err(e) = upload(&n, &conn, &item).await {
                 tracing::info!(job = id, "not delivered yet: {e:#}");
+                if lock(&n.client.items).get(&id).is_some_and(|i| i.cancel) {
+                    cancelled = true;
+                    continue;
+                }
                 let remote = e.downcast_ref::<RemoteError>();
                 if let Some(r) = remote.filter(|r| !r.code.is_temporary() && r.code != ErrorCode::Unpaired) {
                     n.change_item(&id, |i| {
@@ -457,6 +461,10 @@ async fn deliver(n: Arc<Inner>, host: String, conn: Connection, work: Arc<Notify
                 }
             }
         }
+        if cancelled {
+            // The host has to hear of it.
+            continue;
+        }
         if again {
             tokio::time::sleep(Duration::from_secs(5)).await;
         } else {
@@ -469,37 +477,79 @@ async fn upload(n: &Arc<Inner>, conn: &Connection, item: &Item) -> Result<()> {
     let id = &item.job.id;
     n.change_item(id, |i| i.job.state = JobState::Sending);
     let (mut s, mut r) = tokio::time::timeout(wire::ANSWER, conn.open_bi()).await.context("no answer")??;
-    wire::send(&mut s, &Request::Submit { job: Box::new(item.job.clone()), hold: item.hold }).await?;
+    wire::send(&mut s, &Request::Submit { job: Box::new(item.job.clone()), hold: item.hold, tell: true }).await?;
     // Checking a long document takes a while; a lost connection ends the
     // waiting much earlier.
     let patience = Duration::from_secs(600);
     let mut reply = wire::recv_reply(&mut r, patience).await?;
-    if let Reply::Submit { offset: Some(from), .. } = &reply {
-        let mut file = tokio::fs::File::open(n.outbox(id).join("document")).await.context("the document is gone")?;
-        file.seek(std::io::SeekFrom::Start(*from)).await?;
-        let mut sent = *from;
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            let k = file.read(&mut buf).await?;
-            if k == 0 {
-                break;
-            }
-            ensure!(!lock(&n.client.items).get(id).is_none_or(|i| i.cancel), "cancelled");
-            let write = tokio::time::timeout(Duration::from_secs(30), s.write_all(&buf[..k])).await.context("the transfer stalled")?;
-            if write.is_err() {
-                // The host refused in the middle; its reason follows.
-                break;
-            }
-            sent += k as u64;
+    if let Reply::Submit { offset: Some(from), tells, .. } = reply {
+        let sent = |bytes| {
             if let Some(i) = lock(&n.client.items).get_mut(id) {
-                i.sent = sent;
+                i.sent = bytes;
             }
             n.touch();
-        }
-        let _ = s.finish();
-        reply = wire::recv_reply(&mut r, patience).await?;
+        };
+        sent(from);
+        let write = async {
+            let mut file = tokio::fs::File::open(n.outbox(id).join("document")).await.context("the document is gone")?;
+            file.seek(std::io::SeekFrom::Start(from)).await?;
+            let mut at = from;
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let k = file.read(&mut buf).await?;
+                if k == 0 {
+                    break;
+                }
+                let write = tokio::time::timeout(Duration::from_secs(30), s.write_all(&buf[..k])).await.context("the transfer stalled")?;
+                if write.is_err() {
+                    // The host refused in the middle; its reason follows.
+                    break;
+                }
+                at += k as u64;
+                // Megabytes may still wait in here, but older hosts do not
+                // tell what has arrived.
+                if !tells {
+                    sent(at);
+                }
+            }
+            let _ = s.finish();
+            anyhow::Ok(())
+        };
+        let answer = async {
+            loop {
+                match wire::recv_reply(&mut r, patience).await? {
+                    Reply::Received { bytes } => sent(bytes),
+                    last => return anyhow::Ok(last),
+                }
+            }
+        };
+        let cancelled = async {
+            while lock(&n.client.items).get(id).is_some_and(|i| !i.cancel) {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        };
+        let both = async {
+            tokio::pin!(answer);
+            tokio::select! {
+                a = &mut answer => a,
+                w = write => {
+                    w?;
+                    answer.await
+                }
+            }
+        };
+        let done = tokio::select! {
+            r = both => Some(r?),
+            _ = cancelled => None,
+        };
+        let Some(last) = done else {
+            // What still waits in here must not go out any more.
+            let _ = s.reset(0u32.into());
+            bail!("cancelled");
+        };
+        reply = last;
     }
-    let Reply::Submit { offset: None, job } = reply else { bail!("unexpected answer") };
+    let Reply::Submit { offset: None, job, .. } = reply else { bail!("unexpected answer") };
     n.apply(&item.job.host_id, *job);
     Ok(())
 }

@@ -31,6 +31,8 @@ jobs:
           cargo install iroh-relay --version 1.7.0 --features server --locked
           sudo apt-get install -y iproute2 iptables bc > /dev/null
       - run: sudo tests/net/run.sh lan target/release/examples/node
+      # A line that loses packets, as weak Wi-Fi does. 4 MB need 3.4 s at best.
+      - run: sudo env LINE="10 60 1" WITHIN=8 tests/net/run.sh slow target/release/examples/node
       - run: sudo tests/net/run.sh relay target/release/examples/node ~/.cargo/bin/iroh-relay
       # Somebody else's servers: their speed says something, a failure here does not.
       - run: sudo tests/net/run.sh public target/release/examples/node
@@ -45,7 +47,7 @@ jobs:
           - name: tests
             run: cargo test --workspace
           - name: engine
-            run: cargo build -p jambatan-engine --example print && pwsh tests/windows/engine.ps1
+            run: cargo build -p jambatan-engine --example print && cargo build --release -p jambatan-engine --example print && pwsh tests/windows/engine.ps1
           - name: agent
             run: cargo build -p jambatan-engine --example print && cargo build -p jambatan-agent --example loopback && pwsh tests/windows/agent.ps1
           - name: app

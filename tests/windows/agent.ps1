@@ -41,6 +41,21 @@ if ($q) {
     for ($i = 0; $i -lt 60 -and (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count -lt 4; $i++) { Start-Sleep 1 }
     Get-PrintJob -PrinterName $q.Name | Format-List Id, DocumentName, JobStatus
 }
+if ($q) {
+    '==== long documents from an ordinary program'
+    foreach ($k in 'photos', 'text') {
+        $n = (Get-ChildItem "$dir\paper").Count; $t = [Diagnostics.Stopwatch]::StartNew()
+        powershell -NoProfile -ExecutionPolicy Bypass -File tests/windows/long.ps1 print $q.Name $k
+        $handed = $t.Elapsed.TotalSeconds
+        while ((Get-ChildItem "$dir\paper").Count -le $n -and $t.Elapsed.TotalSeconds -lt 180) { Start-Sleep -Milliseconds 100 }
+        $came = $t.Elapsed.TotalSeconds
+        $d = Get-ChildItem "$dir\paper" | Sort-Object Name | Select-Object -Last 1 | ForEach-Object { Get-Item "$($_.FullName)\document" }
+        $small = New-Object IO.MemoryStream; $z = New-Object IO.Compression.DeflateStream($small, [IO.Compression.CompressionLevel]::Fastest, $true)
+        $b = [IO.File]::ReadAllBytes($d.FullName); $z.Write($b, 0, $b.Length); $z.Dispose()
+        "{0}: the program was done after {1:N1} s, the other computer had it after {2:N1} s; {3:N2} MB, {4:N2} MB when packed; starts with {5}" -f $k, $handed, $came, ($b.Length / 1MB), ($small.Length / 1MB), [Text.Encoding]::ASCII.GetString($b, 0, 8)
+        Copy-Item $d.FullName "$out\long-$k"
+    }
+}
 $missing = 0
 if ($q) {
     # Windows Server 2025 loses about one of 700 jobs when it prints while it

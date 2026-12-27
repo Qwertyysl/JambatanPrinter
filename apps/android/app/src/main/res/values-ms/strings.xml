@@ -98,7 +98,7 @@
     <string name="printer_attention">Perlu diperiksa</string>
     <string name="printer_unknown">Status tidak diketahui</string>
     <string name="link_local">Bersambung di rangkaian ini</string>
-    <string name="link_relay">Bersambung melalui internet</string>
+    <string name="link_relay">Bersambung melalui pelayan perantara. Dokumen besar mungkin lambat.</string>
     <string name="link_direct">Bersambung terus</string>
     <string name="link_connecting">Menyambung</string>
     <string name="link_approval">Menunggu: tekan Benarkan di komputer</string>

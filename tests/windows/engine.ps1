@@ -85,5 +85,18 @@ foreach ($p in $extra.Keys) {
     if ($p -match 'Imagesetter' -and $LASTEXITCODE -ne 0) { $failed += "$p with its own size" }
     if (Test-Path $extra[$p]) { Get-Item $extra[$p] | Format-Table Name, Length }
 }
+
+'==== how long the drivers need for long documents'
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/windows/long.ps1 make $out
+$fast = 'target\release\examples\print.exe'
+foreach ($p in @($pdf) + @($extra.Keys | Where-Object { $_ -match 'PCL6|Color' })) {
+    foreach ($k in 'photos', 'text') {
+        $to = "$out\long-$k.out"; Remove-Item $to, $extra[$p] -ErrorAction SilentlyContinue
+        $t = Measure-Command { & $fast $p "$out\$k.pdf" '{}' $to | Out-Null }
+        if ($LASTEXITCODE -ne 0) { $failed += "$k on $p" }
+        "{0}: {1}, {2:N1} MB, {3:N1} s, {4:N1} MB came out" -f $p, $k, ((Get-Item "$out\$k.pdf").Length / 1MB), $t.TotalSeconds, ((Get-Item $to -ErrorAction SilentlyContinue).Length / 1MB)
+        Remove-Item $to -ErrorAction SilentlyContinue
+    }
+}
 Get-ChildItem $out | Format-Table Name, Length
 if ($failed) { throw "failed: $($failed -join ', ')" }

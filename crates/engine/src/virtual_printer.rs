@@ -177,6 +177,7 @@ impl Backend for VirtualBackend {
                 "preset": req.preset.map(String::from_utf8_lossy),
             }))?,
         )?;
+        std::fs::copy(req.document, dir.join("document"))?;
         let caps = self.caps(req.printer)?;
         let mut warnings = Vec::new();
         for (k, v) in &req.settings.features {
@@ -185,7 +186,6 @@ impl Backend for VirtualBackend {
             }
         }
         if req.format == DocFormat::Raw {
-            std::fs::copy(req.document, dir.join("raw.bin"))?;
             return Ok(PrintOutcome { spool_id: Some(id), warnings });
         }
         let doc = Document::open(req.document, req.format)?;

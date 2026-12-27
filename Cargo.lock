@@ -2674,7 +2674,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jambatan"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2702,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-agent"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2725,7 +2725,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-android"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "iroh",
@@ -2740,7 +2740,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -2752,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-engine"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-node"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2780,6 +2780,7 @@ dependencies = [
  "jambatan-core",
  "jambatan-engine",
  "n0-future",
+ "noq-proto",
  "reqwest",
  "ring",
  "rustls",

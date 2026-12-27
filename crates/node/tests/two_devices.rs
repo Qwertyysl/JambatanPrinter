@@ -380,13 +380,17 @@ async fn a_lost_answer_does_not_print_twice() {
         "size": pdf.len(), "hash": blake3::hash(&pdf).to_hex().as_str(), "state": "waiting", "created_ms": 1,
     }))
     .unwrap();
-    let submit = Request::Submit { job: Box::new(job), hold: false };
+    let submit = Request::Submit { job: Box::new(job.clone()), hold: false, tell: false };
+    let telling = Request::Submit { job: Box::new(job), hold: false, tell: true };
 
-    // First half only, then the line drops.
+    // First half only, then the line drops. The host tells what it has.
     let (mut s, mut rx) = conn.open_bi().await.unwrap();
-    send(&mut s, &submit).await;
-    assert!(matches!(recv(&mut rx).await, Reply::Submit { offset: Some(0), .. }));
-    s.write_all(&pdf[..300]).await.unwrap();
+    send(&mut s, &telling).await;
+    assert!(matches!(recv(&mut rx).await, Reply::Submit { offset: Some(0), tells: true, .. }));
+    s.write_all(&pdf[..200]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    s.write_all(&pdf[200..300]).await.unwrap();
+    assert!(matches!(recv(&mut rx).await, Reply::Received { bytes: 200 | 300 }));
     let stored = r.dir.path().join("host/jobs").join(&id).join("document");
     until(|| async { std::fs::metadata(&stored).is_ok_and(|m| m.len() == 300) }).await;
     conn.close(0u32.into(), b"");
@@ -404,7 +408,7 @@ async fn a_lost_answer_does_not_print_twice() {
     let conn = ep.connect(addr, ALPN).await.unwrap();
     let (mut s, mut rx) = conn.open_bi().await.unwrap();
     send(&mut s, &submit).await;
-    let Reply::Submit { offset: None, job } = recv(&mut rx).await else { panic!("wants the document again") };
+    let Reply::Submit { offset: None, job, .. } = recv(&mut rx).await else { panic!("wants the document again") };
     assert_eq!(job.state, JobState::Done);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(r.sheets().len(), 1);

@@ -99,7 +99,7 @@
     <string name="printer_attention">Needs attention</string>
     <string name="printer_unknown">State unknown</string>
     <string name="link_local">Connected on this network</string>
-    <string name="link_relay">Connected through the internet</string>
+    <string name="link_relay">Connected through a relay. Large documents may be slow.</string>
     <string name="link_direct">Connected directly</string>
     <string name="link_connecting">Connecting</string>
     <string name="link_approval">Waiting: press Allow on the computer</string>

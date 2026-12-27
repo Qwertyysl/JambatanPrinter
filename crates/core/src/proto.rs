@@ -31,6 +31,9 @@ pub enum Request {
         /// Ask the host to hold the job until it is released.
         #[serde(default)]
         hold: bool,
+        /// Wants to hear how much has arrived.
+        #[serde(default)]
+        tell: bool,
     },
     Jobs,
     Cancel {
@@ -70,6 +73,13 @@ pub enum Reply {
     Submit {
         offset: Option<u64>,
         job: Box<Job>,
+        /// `Received` follows while the document arrives.
+        #[serde(default)]
+        tells: bool,
+    },
+    /// So much of the document has arrived.
+    Received {
+        bytes: u64,
     },
     Jobs {
         jobs: Vec<Job>,

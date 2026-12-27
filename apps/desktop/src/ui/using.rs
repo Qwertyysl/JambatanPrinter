@@ -94,7 +94,10 @@ pub fn show(ui: &mut Ui, link: &Link, snap: &Snap, state: &mut State, choose: &m
 fn way(h: &HostStatus) -> (Color32, String) {
     let (c, s) = match (h.link, h.via.as_str()) {
         (Way::Online, "local") => (style::GOOD, t("Bersambung di rangkaian ini", "Connected on this network")),
-        (Way::Online, "relay") => (style::GOOD, t("Bersambung melalui internet", "Connected through the internet")),
+        (Way::Online, "relay") => (style::GOOD, t(
+            "Bersambung melalui pelayan perantara. Dokumen besar mungkin lambat.",
+            "Connected through a relay. Large documents may be slow.",
+        )),
         (Way::Online, _) => (style::GOOD, t("Bersambung terus", "Connected directly")),
         (Way::Connecting, _) => (style::WARN, t("Menyambung…", "Connecting…")),
         (Way::Approval, _) => (style::WARN, t("Tunggu: tekan “Benarkan” di komputer itu", "Waiting: press “Allow” on that computer")),

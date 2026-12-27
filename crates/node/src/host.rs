@@ -928,7 +928,7 @@ async fn answer(n: &Arc<Inner>, id: &str, conn: &Connection, mut send: SendStrea
         (Request::Cancel { id: job }, Some(_)) => n.job_cancel(&job, Some(id)).await.map(|_| Reply::Ok),
         (Request::Release { id: job, pin }, Some(_)) => n.job_release(&job, Some(id), pin.as_deref()).map(|_| Reply::Ok),
         (Request::Retry { id: job }, Some(_)) => n.job_retry(&job, Some(id)).map(|_| Reply::Ok),
-        (Request::Submit { job, hold }, Some(d)) => submit(n, d, *job, hold, &mut send, &mut recv).await,
+        (Request::Submit { job, hold, tell }, Some(d)) => submit(n, d, *job, hold, tell, &mut send, &mut recv).await,
         (Request::Watch, Some(_)) => return watch(n, id, conn, send).await,
     };
     let reply = reply.unwrap_or_else(|e| match e.downcast::<RemoteError>() {
@@ -971,6 +971,7 @@ async fn submit(
     device: Device,
     asked: Job,
     hold: bool,
+    tell: bool,
     send: &mut SendStream,
     recv: &mut RecvStream,
 ) -> Result<Reply> {
@@ -985,7 +986,7 @@ async fn submit(
         }
         if host_has_job(j.state) {
             // Sent before; the answer got lost.
-            return Ok(Reply::Submit { offset: None, job: Box::new(j.clone()) });
+            return Ok(Reply::Submit { offset: None, job: Box::new(j.clone()), tells: tell });
         }
     }
     if !lock(&n.host.printers).iter().any(|p| p.info.id == asked.printer_id) {
@@ -1033,7 +1034,7 @@ async fn submit(
     up.changed.notify_waiters();
     let _writing = up.lock.lock().await;
     if let Some(j) = lock(&n.host.jobs).get(&id).filter(|j| host_has_job(j.state)) {
-        return Ok(Reply::Submit { offset: None, job: Box::new(j.clone()) });
+        return Ok(Reply::Submit { offset: None, job: Box::new(j.clone()), tells: tell });
     }
     n.save_job(&job, JOBS);
     lock(&n.host.jobs).insert(id.clone(), job.clone());
@@ -1046,8 +1047,9 @@ async fn submit(
         have = 0;
     }
     if have < job.size {
-        wire::send(send, &Reply::Submit { offset: Some(have), job: Box::new(job.clone()) }).await?;
+        wire::send(send, &Reply::Submit { offset: Some(have), job: Box::new(job.clone()), tells: tell }).await?;
         let mut buf = vec![0u8; 64 * 1024];
+        let mut told = Instant::now();
         while have < job.size {
             let want = buf.len().min((job.size - have) as usize);
             let newer = async {
@@ -1064,6 +1066,10 @@ async fn submit(
                 return refuse(ErrorCode::NoSpace, format!("this computer cannot store the document: {e}"));
             }
             have += k as u64;
+            if tell && told.elapsed() >= Duration::from_millis(500) {
+                wire::send(send, &Reply::Received { bytes: have }).await?;
+                told = Instant::now();
+            }
         }
     }
     file.flush().await?;
@@ -1085,7 +1091,7 @@ async fn submit(
         Ok(job) => {
             let done = n.update(&id, |j| *j = job).context("the job vanished")?;
             n.kick(&done.printer_id);
-            Ok(Reply::Submit { offset: None, job: Box::new(done) })
+            Ok(Reply::Submit { offset: None, job: Box::new(done), tells: tell })
         }
         Err(e) => {
             drop_job();
