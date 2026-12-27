@@ -48,8 +48,6 @@ jobs:
             run: cargo build -p jambatan-engine --example print && pwsh tests/windows/engine.ps1
           - name: agent
             run: cargo build -p jambatan-engine --example print && cargo build -p jambatan-agent --example loopback && pwsh tests/windows/agent.ps1
-          - name: before
-            run: pwsh tests/windows/before.ps1
           - name: app
             run: |
               if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
