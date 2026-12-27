@@ -328,4 +328,16 @@ mod tests {
         assert!(newer("0.1.10", "0.1.9") && newer("1.0.0", "0.9.9"));
         assert!(!newer("0.1.2", "0.1.2") && !newer("0.1", "0.0.1") && !newer("x", "0.0.1"));
     }
+
+    /// Whoever uploads the files of `dist` gets a release that apps accept.
+    #[test]
+    fn the_files_in_dist_belong_together() {
+        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist");
+        let key = include_bytes!("../release-key.der");
+        let (setup, apk) = (std::fs::read(dist.join("Jambatan-Setup.exe")).unwrap(), std::fs::read(dist.join("Jambatan.apk")).unwrap());
+        let (release, _) = read_end(&setup[setup.len() - END as usize..], key).unwrap().unwrap();
+        check(&setup, &release.windows, false, key).unwrap();
+        check(&apk, &release.android, true, key).unwrap();
+        assert!(!newer(&release.version, env!("CARGO_PKG_VERSION")));
+    }
 }

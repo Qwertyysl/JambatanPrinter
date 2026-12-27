@@ -11,12 +11,12 @@ Kongsi printer yang disambung ke satu komputer dengan komputer lain dan telefon 
 | Windows 10/11 64-bit | [`dist/Jambatan-Setup.exe`](dist/Jambatan-Setup.exe) |
 | Android 8 ke atas | [`dist/Jambatan.apk`](dist/Jambatan.apk) |
 
-Kedua-dua fail dibina daripada commit `390b635` (versi 0.1.1); `dist/SHA256SUMS` ada checksumnya. Kedua-duanya belum ditandatangani oleh pihak yang dikenali Microsoft atau Google. Windows akan memaparkan "Windows protected your PC": tekan **More info**, kemudian **Run anyway**. Android akan minta kebenaran memasang aplikasi dari pelayar atau pengurus fail anda.
+Kedua-dua fail dibina daripada commit `8df0ec9` (versi 0.1.2); `dist/SHA256SUMS` ada checksumnya. Kedua-duanya belum ditandatangani oleh pihak yang dikenali Microsoft atau Google. Windows akan memaparkan "Windows protected your PC": tekan **More info**, kemudian **Run anyway**. Android akan minta kebenaran memasang aplikasi dari pelayar atau pengurus fail anda.
 
 ### Komputer yang ada printer
 
 1. Pasang `Jambatan-Setup.exe`. Biarkan pilihan *Sentiasa hidup* bertanda.
-2. Buka Jambatan, **Kongsi printer**. Printer yang sudah berfungsi di komputer itu tersenarai dan dikongsi.
+2. Buka Jambatan dan pilih kotak **Server**. Buka **Kongsi printer**. Printer yang sudah berfungsi di komputer itu tersenarai dan dikongsi.
 3. Tekan **Tunjuk kod QR**.
 
 ### Telefon
@@ -26,9 +26,23 @@ Kedua-dua fail dibina daripada commit `390b635` (versi 0.1.1); `dist/SHA256SUMS`
 
 ### Komputer lain
 
-1. Pasang `Jambatan-Setup.exe`, buka **Guna printer**.
-2. Di Wi-Fi yang sama, komputer yang ada printer muncul sendiri. Dari rangkaian lain, tampal pautan yang ditunjukkan bersama kod QR.
-3. Tekan **Tambah ke komputer ini** supaya printer muncul dalam semua program. Tiada pemacu dimuat turun; Windows menggunakan pemacu IPP yang sudah ada di dalamnya.
+1. Pasang `Jambatan-Setup.exe`, buka Jambatan dan pilih kotak **Client**. Komputer Client tidak berkongsi apa-apa.
+2. Di Wi-Fi yang sama, komputer Server muncul sendiri: tekan **Sambung**, kemudian benarkan di komputer Server. Dari rangkaian lain, tampal pautan yang ditunjukkan bersama kod QR.
+3. Printer Server ditambah sendiri dan muncul dalam semua program. Tiada pemacu dimuat turun; Windows menggunakan pemacu IPP yang sudah ada di dalamnya.
+
+Pilihan Server atau Client boleh ditukar dalam **Tetapan**.
+
+## Bermula sendiri dan ikon di sebelah jam
+
+Jambatan bermula bersama Windows, sebelum sesiapa log masuk. **Tetapan** menunjukkan sama ada servisnya hidup, dan boleh menghidupkannya semula.
+
+Minimize atau tutup tetingkap: tetingkap itu tamat dan memorinya dibebaskan, tetapi perkongsian terus berjalan. Klik ikon Jambatan di sebelah jam untuk membukanya semula. Windows 11 mungkin menyembunyikan ikon itu di bawah anak panah **^**; seret keluar supaya sentiasa nampak.
+
+## Kemas kini
+
+Jambatan menyemak [release di GitHub](https://github.com/Qwertyysl/JambatanPrinter/releases) sekali sehari. Kalau ada versi baharu, tekan **Kemas kini**: fail dimuat turun, tandatangannya disahkan, dan Windows atau Android meminta kebenaran anda sebelum memasang. Tetapan, peranti dan printer kekal. Semakan harian boleh dimatikan dalam **Tetapan**.
+
+Versi sebelum 0.1.2 belum ada ciri ini, jadi 0.1.2 perlu dipasang sendiri sekali.
 
 ## Tetapan cetakan
 
@@ -71,5 +85,29 @@ APK (perlu Android SDK 36, NDK 28.2.13676358 dan `cargo-ndk`):
 ```bash
 cd apps/android && ./gradlew :app:assembleRelease
 ```
+
+### Keluarkan versi baharu
+
+1. Naikkan `version` dalam `Cargo.toml`. App hanya menerima nombor yang lebih tinggi.
+2. Bina kedua-dua fail di atas. APK mesti ditandatangani dengan kunci yang sama seperti dahulu (`JAMBATAN_KEYSTORE`, `JAMBATAN_KEYSTORE_PASSWORD`).
+3. Letak kedua-duanya dalam satu folder dan tandatangani release dengan kunci itu juga. Hasilnya ditulis di hujung `Jambatan-Setup.exe`:
+
+   ```bash
+   python3 installer/sign.py <folder> <versi> <kunci.pem>
+   ```
+
+   `kunci.pem` diambil daripada keystore:
+
+   ```bash
+   keytool -importkeystore -srckeystore jambatan.jks -destkeystore kunci.p12 -deststoretype PKCS12
+   ```
+
+   ```bash
+   openssl pkcs12 -in kunci.p12 -nocerts -nodes -out kunci.pem
+   ```
+
+4. Buat release di GitHub dan muat naik kedua-dua fail dengan nama asal: `Jambatan-Setup.exe` dan `Jambatan.apk`. Nama tag tidak penting.
+
+Kalau kunci itu hilang, app yang sudah dipasang tidak akan menerima versi baharu lagi. Jangan masukkannya ke dalam repo.
 
 Reka bentuk, had dan keputusan ujian: [docs/SPEC.md](docs/SPEC.md).

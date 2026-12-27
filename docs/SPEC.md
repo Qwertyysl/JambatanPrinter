@@ -43,18 +43,20 @@ One computer (the **host**) has the printer. Phones and other computers (the **c
 |---|---|
 | Host: sharing, settings from the driver, queue, hold and PIN, quota, cost, history, CSV | built |
 | Client: outbox, resume, reconnect, live settings, own sizes | built |
-| Windows: window, tray, service, installer, driverless queue | built, tested on Windows Server 2025 in CI |
+| Windows: window, tray, service, installer, driverless queue | built, tested on Windows Server 2022 and 2025 in CI |
 | Android: pairing, shared files, Android's print screen, background delivery | built, tested on an Android 15 emulator in CI |
 | Network changes, own relay, public relay | built, tested in CI with Linux network namespaces |
 | Linux: same program, CUPS host and queue | built, tested in CI |
 | Original-driver mode (§4.6) | engine built, hidden in the window because it needs a driver on the client |
-| macOS, iOS, code signing, automatic updates | not built |
+| Server or client, chosen before anything else (§15) | built, tested in CI |
+| Updates from GitHub releases (§18) | built, tested in CI on Windows and Android with a release made for the test |
+| macOS, iOS, code signing | not built |
 
 **Driver survey.** The capability model was run against 12,385 printer descriptions (PPD files of the Linux driver collections): none lost a choice; 8,322 offer custom paper and 5,099 take typed values. Windows vendor drivers were **not** surveyed; they need the printers' own installers. The Windows side was tested with nine drivers that ship with Windows.
 
 **Two internets.** Printing between networks that cannot reach each other, and hosts that move between them, were tested with the shared core in Linux network namespaces, through an own relay and through iroh's public relays. The emulator test changes from Wi-Fi to mobile data, but both reach the computer through the same machine.
 
-**First real use (27 December 2026, version 0.1.0, a PC with an Epson L3250):** no printer listed and "No network". Three faults in the design can cause it: the list waited for every driver, and the network waited for WMI without a time limit and needed the multicast port. With WMI frozen, 0.1.0 stayed off the network without an error **[V: CI]**, but still listed its printers; a missing list was only reproduced with a virtual driver that hangs. All three are gone in 0.1.1 and covered by tests that break them on purpose (`apps/desktop/tests/broken_drivers.rs`, `crates/node/tests/no_multicast.rs`, WMI frozen in `tests/windows/app.ps1`). Which of them hit that PC is not known until its log is seen.
+**First real use (27 December 2026, version 0.1.0, a PC with an Epson L3250):** no printer listed and "No network". Three faults in the design can cause it: the list waited for every driver, and the network waited for WMI without a time limit and needed the multicast port. With WMI frozen, 0.1.0 stayed off the network without an error **[V: CI]**, but still listed its printers; a missing list was only reproduced with a virtual driver that hangs. All three are gone in 0.1.1 and covered by tests that break them on purpose (`apps/desktop/tests/broken_drivers.rs`, `crates/node/tests/no_multicast.rs`, WMI frozen in `tests/windows/app.ps1`). Which of them hit that PC is not known. With 0.1.1 the owner reports that it works there.
 
 **Not tested yet:** real printers of any brand, Windows vendor drivers, a real phone (the emulator runs the x86-64 library; the ARM ones have only been built), Windows 10 and 11 desktop editions, networks of two real providers, Wi-Fi that filters multicast.
 
@@ -514,6 +516,7 @@ Heartbeat is QUIC keep-alive. Unknown JSON fields are ignored; breaking changes 
 | Disk filling | Job size limit (default 200 MB), per-device queue limit, free-space check |
 | Leftover documents | Documents deleted after completion (failed ones after 24 h); history keeps metadata only |
 | Web page attacking loopback ports | Bearer token on the control API; `Host` check and `application/ipp` required on the IPP agent |
+| A false update, also from a stolen GitHub account | Signature by a key that is not on GitHub; only higher versions; one https address in the program |
 | Secret key theft on the host | Folder readable only by SYSTEM and Administrators; `0600` on Unix; app-private storage on Android |
 
 No custom cryptography: Ed25519/TLS 1.3 from iroh/rustls, BLAKE3 for integrity, OS random numbers.
@@ -526,7 +529,11 @@ No custom cryptography: Ed25519/TLS 1.3 from iroh/rustls, BLAKE3 for integrity, 
 
 ## 15. UI / UX
 
-**Desktop, one window, four pages**: *Share my printers* (toggle per printer, "Add phone or PC" with QR), *Use a printer* (nearby and paired hosts, add to Windows, printer settings), *Jobs* (both directions, cancel, retry, release), *Settings* (name, internet mode, keep awake, start with Windows, limits). Malay and English.
+**Desktop, first question**: two large boxes, *Server* (has the printer) and *Client* (uses it). Until one is chosen nothing is shared, and a client never shares. A version without this choice that already had devices goes on as a server. A connected client adds the server's printers to its system by itself. The printers that it adds are never shared onwards.
+
+**Desktop, one window, four pages**: *Share my printers* (toggle per printer, "Add phone or PC" with QR), *Use a printer* (nearby and paired hosts, add to Windows, printer settings), *Jobs* (both directions, cancel, retry, release), *Settings* (name, internet mode, keep awake, start with Windows, limits). Malay and English. A client has no *Share* page.
+
+Minimising or closing the window ends its process, because a hidden window keeps its memory. The icon next to the clock brings it back with the same page and size. It stays open while something typed or chosen there would be lost. Only one window opens at a time.
 
 **Android**: *Printers* (paired hosts with live state), *Scan QR*, *Print a file* with **all** driver settings, *Jobs*. In every other app the printers appear in the normal Android print dialog; its "More options" button opens our full settings page (`advancedPrintOptionsActivity` **[V: G2]**).
 
@@ -540,13 +547,15 @@ Wording rule: no IP addresses, keys or ports on normal screens. "Waiting for *Sh
 
 | Metric | Target | Measured in CI |
 |---|---|---|
-| Host idle RAM / CPU | < 40 MB service, < 0.5 % CPU | working set / private: service with its driver process 42 / 10 MB, tray with its driver process 48 / 6 MB, window 62 / 275 MB (Windows Server 2025 without a graphics card; why the window reserves that much was not investigated). CPU not measured |
+| Host idle RAM / CPU | < 40 MB service, < 0.5 % CPU | working set / private, Windows Server 2025 without a graphics card: service 24 / 6 MB, tray 18 / 3 MB, window 63 / 95 MB while it is open and nothing when minimised. A process with printer drivers comes on top only while they are asked. In 0.1.1 it was 42 / 10, 48 / 6 and 62 / 275 MB, always. CPU not measured |
 | App on the phone | none | 46 MB PSS (Android 15 emulator) |
 | Window start | < 1 s | not measured |
 | LAN discovery | < 3 s | 0.4 s to pair on one switch (Linux namespaces) |
 | Recovery after network change | < 10 s | 0.1 to 4.2 s until the page is out |
 | Submit overhead before first page | < 2 s for a 1 MB PDF on LAN | not measured |
 | Render | > 1 page/s at 300 dpi A4 | not measured |
+
+Printer drivers run in a process of their own, which ends after ten seconds without a question. Windows announces changes of printers and jobs, so the service looks by itself only every five minutes, and every five seconds while a job prints. The icon next to the clock reads the user's printer settings only after they have changed, or after ten minutes.
 
 Strategy: documents are streamed to disk, never held whole during transfer; one page bitmap at a time; one print worker per printer, transfers concurrent; blocking spooler calls on dedicated threads because Microsoft documents that they may block **[V: M6]**.
 
@@ -576,7 +585,8 @@ Pass rule for every fault: no corrupted queue, no automatic duplicate, a message
 * The installer asks before each system change, and the uninstaller reverses it: program files, service, firewall rule for our `.exe`, start entry. Uninstall offers to keep or delete data.
 * **Admin is needed only for**: installing the service, firewall rule, adding a Windows queue, creating a paper form (done by the service). Sharing from the window app without the service needs no admin.
 * Code signing: unsigned builds trigger SmartScreen. Needs a certificate bought by the owner (recurring cost; the only one, and optional).
-* Updates: manual at first. A signed update feed is Phase 14+; no silent updates.
+* Updates: from the latest release on GitHub, once a day or on request; never silent. The end of `Jambatan-Setup.exe` holds the version and the SHA-256 of both files, signed with the RSA key that signs the Android app (`installer/sign.py`, `crates/node/src/update.rs`). The apps read only that end, by a range request, and compare its version with their own, so the name of the release does not matter. After a click the file is loaded, checked, and handed to the installer of the system, which asks the user. Unsigned, changed and older files are refused. On Windows the user's own program loads the file and keeps it locked between the check and the start; the service never runs a download.
+* The installer's `/S /UPDATE` keeps the service and the firewall rule as they are, present or absent, and opens the window again.
 
 User steps: download → install → "This PC has the printer" → scan the QR with the phone → print.
 

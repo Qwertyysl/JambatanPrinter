@@ -154,6 +154,9 @@ def update():
 
 
 def main(pc):
+    # It clears the downloads and the app, which nobody wants on a real phone.
+    if "1" not in (shell("getprop ro.boot.qemu"), shell("getprop ro.kernel.qemu")):
+        sys.exit("this is not an emulator")
     link = pc.ask("host.pair_begin")["link"]
     shell("rm -f /sdcard/Download/*.pdf; content delete --uri content://media/external/downloads", check=False)
     adb("uninstall", "app.jambatan", check=False)
