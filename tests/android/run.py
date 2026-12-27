@@ -190,8 +190,15 @@ def main(pc):
     picture("4-paper")
     tap("Custom size")
     for want, value in (("Width", "80"), ("Height", "200")):
-        tap(want)
-        shell("input keyevent KEYCODE_MOVE_END; input keyevent " + "KEYCODE_DEL " * 8 + f"; input text {value}")
+        for _ in range(3):
+            # The tap can put the cursor into the old number a little later, so
+            # this deletes on both sides of it and looks at the result.
+            tap(want)
+            shell("input keyevent " + "KEYCODE_DEL " * 8 + "KEYCODE_FORWARD_DEL " * 8 + f"; input text {value}")
+            if wait(value, 3) is not None:
+                break
+        else:
+            check(f"takes {want} {value}", False)
     picture("5-own-size")
     tap("OK")
     # The button stands above the keyboard and moves down with it. "Back" would
@@ -233,10 +240,13 @@ def main(pc):
     shell("svc wifi disable")
     # Some emulators come up without a mobile network; asking again helps.
     time.sleep(5)
-    for _ in range(6):
+    for i in range(6):
         if until(15, lambda: "none" not in shell("dumpsys connectivity | grep 'Active default network'", check=False)):
             break
-        shell("svc data disable; sleep 2; svc data enable")
+        if i % 2 == 0:
+            shell("svc data disable; sleep 2; svc data enable")
+        else:  # starts the radio anew
+            shell("cmd connectivity airplane-mode enable; sleep 3; cmd connectivity airplane-mode disable; sleep 3; svc wifi disable")
     else:
         raise RuntimeError("the emulator has no mobile data")
     share("two.pdf")
