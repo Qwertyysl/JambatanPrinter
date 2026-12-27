@@ -62,7 +62,7 @@ struct Rig {
     port: u16,
     client: Node,
     _host: Node,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 /// A host with a printer, and a computer that has this printer as a queue.
@@ -87,7 +87,7 @@ async fn rig() -> Rig {
     let agent = Agent::new(client.clone(), folder.into()).unwrap();
     tokio::spawn(async move { agent.run(port).await });
     until(|| async { tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_ok() }).await;
-    Rig { port, client, _host: host, _dir: dir }
+    Rig { port, client, _host: host, dir }
 }
 
 /// Long enough that taking it in lasts a while.
@@ -127,3 +127,18 @@ async fn a_job_can_be_cancelled_while_it_arrives() {
     sending.await.unwrap();
     until(|| async { r.client.my_jobs().iter().all(|j| j.state == JobState::Cancelled) }).await;
 }
+
+/// Many short jobs, one after the other, the way Windows sends them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_row_of_jobs_arrives_whole() {
+    let r = rig().await;
+    for _ in 0..40 {
+        let (_, no) = ask(r.port, Operation::CreateJob, None, &[]).await;
+        assert_eq!(ask(r.port, Operation::SendDocument, no, SMALL).await, (0, no));
+        assert_eq!(ask(r.port, Operation::GetJobAttributes, no, &[]).await, (0, no));
+    }
+    until(|| async { r.client.my_jobs().iter().filter(|j| j.state == JobState::Done).count() == 40 }).await;
+    assert_eq!(std::fs::read_dir(r.dir.path().join("paper")).unwrap().count(), 40);
+}
+
+const SMALL: &[u8] = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\ntrailer\n<< /Root 1 0 R /Size 4 >>\n%%EOF\n";

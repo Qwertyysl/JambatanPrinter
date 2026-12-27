@@ -41,6 +41,24 @@ if ($q) {
     for ($i = 0; $i -lt 60 -and (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count -lt 4; $i++) { Start-Sleep 1 }
     Get-PrintJob -PrinterName $q.Name | Format-List Id, DocumentName, JobStatus
 }
+$missing = 0
+if ($q) {
+    '==== many short jobs in a row'
+    wevtutil sl Microsoft-Windows-PrintService/Operational /e:true
+    for ($round = 1; $round -le 12 -and -not $missing; $round++) {
+        $before = (Get-ChildItem "$dir\paper").Count; $from = Get-Date
+        1..10 | ForEach-Object { "Round $round page $_" | Out-Printer -Name $q.Name }
+        for ($i = 0; $i -lt 60 -and (Get-ChildItem "$dir\paper").Count -lt $before + 10; $i++) { Start-Sleep 1 }
+        $came = (Get-ChildItem "$dir\paper").Count - $before
+        "round $round`: $came of 10 after $([int]((Get-Date) - $from).TotalSeconds) s"
+        if ($came -ne 10) {
+            $missing = 10 - $came
+            Get-PrintJob -PrinterName $q.Name | Format-List Id, DocumentName, JobStatus, SubmittedTime
+            Get-Content "$out\loop.err" | Select-String 'ipp answer|cancelled|delivered|refused' | Select-Object -Last 160 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(260, $_.Line.Length)) }
+            Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Operational'; StartTime = $from } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -split "`n")[0])" } | Select-Object -Last 120
+        }
+    }
+}
 Get-ChildItem "$dir\paper" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $($_.Length)"; if ($_.Name -eq 'job.json') { Get-Content $_ } }
 Stop-Process $p
 '==== requests from Windows'
@@ -50,3 +68,4 @@ $sheets = (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count
 if (-not $q) { throw 'Windows did not add the printer' }
 if ($noPort) { throw "no port: $($noPort.Name)" }
 if ($sheets -lt 4) { throw "only $sheets of 4 jobs arrived" }
+if ($missing) { throw "$missing jobs of a row are missing" }

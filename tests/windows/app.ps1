@@ -191,6 +191,10 @@ if ($q) {
     1..10 | ForEach-Object { "Page $_" | Out-Printer -Name $q.os_name }
     Check 'ten more in a row all arrive' (Wait-Until 90 { (Get-ChildItem "$out\office\paper").Count -eq $n + 10 })
     "  $((Get-ChildItem "$out\office\paper").Count - $n) arrived"
+    if ((Get-ChildItem "$out\office\paper").Count -ne $n + 10) {
+        Get-PrintJob -PrinterName $q.os_name | Format-List Id, DocumentName, JobStatus, SubmittedTime
+        Api 'client.jobs' | Select-Object -First 14 doc_name, state, message, created_ms | Format-Table
+    }
 }
 
 '==== log of the service'

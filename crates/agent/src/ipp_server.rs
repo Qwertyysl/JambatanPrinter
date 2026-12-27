@@ -66,6 +66,7 @@ async fn answer(n: &Inner, key: &str, path: &Path, document: &Path) -> Result<By
     tracing::debug!(op = format!("{op:#06x}"), size, ?oper, ?job, "ipp request");
 
     let req = Req { n, key, op, oper, job, size, document: document.to_owned() };
+    let req_job = req.job_number();
     let result = match n.queue(key) {
         _ if header.version.0 >> 8 == 0 || header.version.0 >> 8 > 2 => {
             Err(Refused(StatusCode::ServerErrorVersionNotSupported, "IPP 1.1 and 2.0 only".into()))
@@ -83,6 +84,8 @@ async fn answer(n: &Inner, key: &str, path: &Path, document: &Path) -> Result<By
             (s, Some(m), vec![])
         }
     };
+    let told = |n: &str| groups.iter().flat_map(|(_, a)| a).find(|a| a.name().as_str() == n).map(|a| a.value().to_string());
+    tracing::debug!(op = format!("{op:#06x}"), size, asked = req_job, job = told("job-id"), state = told("job-state"), ?status, "ipp answer");
     let mut r = IppRequestResponse::new_response(version, status, header.request_id)?;
     if let Some(m) = message {
         r.attributes_mut().add(DelimiterTag::OperationAttributes, attr("status-message", text(cut(&m))));
@@ -230,6 +233,7 @@ impl Req<'_> {
             Ok(jobs.take(limit).map(|j| attrs(&j)).collect())
         } else if is(Operation::CancelJob) {
             let no = self.job_number().context("no job").map_err(failed)?;
+            tracing::info!(job = no, "cancelled by the printing system");
             if lock(&self.n.open).remove(&no).is_some() {
                 return Ok(vec![]);
             }
