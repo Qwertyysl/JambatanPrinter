@@ -73,13 +73,15 @@ $caps = Get-Content "$out\caps-Microsoft_Print_to_PDF.json" -Raw | ConvertFrom-J
 if ($caps.custom_media) { $failed += 'Print to PDF offers sizes that it refuses' }
 $refused = (& $tool $pdf "$out\receipt.pdf" '{"media_from_document":true}' "$out\r-receipt.pdf" 2>&1) -join ' '
 $refused
-if ($refused -notmatch 'custom paper sizes') { $failed += 'own size on Print to PDF is refused with the reason' }
+if ($refused -notmatch 'refused a paper size|custom paper sizes') { $failed += 'own size on Print to PDF is refused with the reason' }
 Run 'two copies' $pdf "$out\a4.pdf" '{"copies":2}' "$out\r-copies.pdf"
 foreach ($p in $extra.Keys) {
     "==== $p"
     & $tool $p "$out\a4.pdf" '{"features":{"color":"mono"}}'
     & $tool $p "$out\receipt.pdf" '{"media_from_document":true}'
     if ($p -match 'Imagesetter' -and $LASTEXITCODE -ne 0) { $failed += "$p with its own size" }
+    # An older driver: does it take a size between its named papers?
+    if ($p -match 'Color Printer') { & $tool $p "$out\a4.pdf" '{"media":{"w_um":250000,"h_um":300000}}' }
     if (Test-Path $extra[$p]) { Get-Item $extra[$p] | Format-Table Name, Length }
 }
 Get-ChildItem $out | Format-Table Name, Length

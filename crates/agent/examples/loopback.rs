@@ -50,7 +50,10 @@ async fn main() -> anyhow::Result<()> {
                 Ok(q) if p == COLOR_PRINTER => {
                     println!("added {q}");
                     let own = json!({ "key": q["key"], "sizes": [{ "w_um": 80_000, "h_um": 200_000 }] });
-                    println!("own size {:?}", agent.call("queue.refresh", own).await);
+                    // More than once, because Windows tidies up in its own time.
+                    for _ in 0..3 {
+                        println!("own size {:?}", agent.call("queue.refresh", own.clone()).await);
+                    }
                 }
                 Ok(q) => println!("added {q}"),
                 Err(e) => println!("cannot add {p}: {e:#}"),

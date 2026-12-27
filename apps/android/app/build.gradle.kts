@@ -5,6 +5,8 @@ plugins {
 }
 
 val root = rootDir.resolve("../..").canonicalFile
+// `-Pabi=x86_64` builds for one kind of processor only.
+val abis = (findProperty("abi") as String? ?: "arm64-v8a,armeabi-v7a,x86_64").split(",")
 val appVersion = Regex("""\[workspace\.package][^\[]*?\nversion = "([^"]+)"""").find(root.resolve("Cargo.toml").readText())!!.groupValues[1]
 
 android {
@@ -17,6 +19,7 @@ android {
         targetSdk = 36
         versionName = appVersion
         versionCode = appVersion.split(".").fold(0) { n, part -> n * 1000 + part.toInt() }
+        ndk.abiFilters += abis
     }
     // Updates install only over an app signed with the same key, so releases
     // need a key that is kept somewhere safe, outside this repository.
@@ -50,9 +53,14 @@ android {
     }
     androidResources {
         generateLocaleConfig = true
+        localeFilters += listOf("en", "ms")
     }
-    // Smaller to download; Android unpacks it once.
-    packaging.jniLibs.useLegacyPackaging = true
+    packaging.jniLibs {
+        // Smaller to download; Android unpacks it once.
+        useLegacyPackaging = true
+        // Built along the way, but already inside libjambatan.so.
+        excludes += "**/libiroh*.so"
+    }
     lint {
         abortOnError = true
         disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
@@ -67,11 +75,10 @@ kotlin {
     }
 }
 
-// The Rust part. `-Pabi=x86_64` builds for one kind of processor only.
+// The Rust part.
 val libs = layout.buildDirectory.dir("rust")
 val rust = tasks.register<Exec>("rust") {
     workingDir = root
-    val abis = (findProperty("abi") as String? ?: "arm64-v8a,armeabi-v7a,x86_64").split(",")
     environment("ANDROID_NDK_HOME", android.ndkDirectory.path)
     commandLine(listOf("cargo", "ndk", "-P", "26", "-o", libs.get().asFile.path) + abis.flatMap { listOf("-t", it) } + listOf("build", "--release", "-p", "jambatan-android"))
 }

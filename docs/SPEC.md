@@ -1,6 +1,6 @@
 # JambatanPrinter: engineering specification
 
-Status: v1, 27 December 2026. Written **before** any product code.
+Status: v2, 27 December 2026. Version 1 was written **before** any product code. This version describes the product as built; §0.4 lists what is done, planned and untested.
 Research method: primary documentation was fetched and read, and the riskiest assumptions were tested with throwaway probes.
 
 **How to read the claims**
@@ -35,7 +35,23 @@ One computer (the **host**) has the printer. Phones and other computers (the **c
 | P1 | Can two iroh endpoints find each other on a LAN with **no internet and no relay**, by key only, and recover when addresses change? (Linux network namespaces, bridge, mDNS) | **Yes.** Host IP changed: working again 3.5 s later. Both moved to a different subnet ("router swapped"): 3.4 s. Link down 5 s: 1.4 s after link-up. About 3 s of the first two is our own dead-connection timeout; the reconnect itself took 0.3–0.4 s **[V]** |
 | P2 | Does the networking stack cross-compile for Android arm64 (NDK 28.2, API 26)? | **Yes** **[V]** |
 | P3 | Does a Rust GUI + PDF renderer cross-compile to one Windows `.exe`? | **Yes**, 6.6 MB **[V]** |
-| P4 | Does the Microsoft IPP Class Driver accept our software IPP server on `127.0.0.1`? | **[U]** at the time of writing. No documentation found either way. This is the top technical risk; it is tested on a real Windows CI runner in Phase 2 |
+| P4 | Does the Microsoft IPP Class Driver accept our software IPP server on `127.0.0.1`? | **Yes.** Tested on Windows Server 2025 after version 1 of this document: `Add-Printer -IppURL` creates the queue with the driver that Windows already has, and jobs from programs arrive as PDF or PWG raster **[V: `tests/windows/agent.ps1`]** |
+
+### 0.4 State of the implementation
+
+| Part | State |
+|---|---|
+| Host: sharing, settings from the driver, queue, hold and PIN, quota, cost, history, CSV | built |
+| Client: outbox, resume, reconnect, live settings, own sizes | built |
+| Windows: window, tray, service, installer, driverless queue | built, tested on Windows Server 2025 in CI |
+| Android: pairing, shared files, Android's print screen, background delivery | built, tested on an Android 15 emulator in CI |
+| Linux: same program, CUPS host and queue | built, tested in CI |
+| Original-driver mode (§4.6) | engine built, hidden in the window because it needs a driver on the client |
+| macOS, iOS, code signing, automatic updates | not built |
+
+**Driver survey.** The capability model was run against 12,385 printer descriptions (PPD files of the Linux driver collections): none lost a choice; 8,322 offer custom paper and 5,099 take typed values. Windows vendor drivers were **not** surveyed; they need the printers' own installers. The Windows side was tested with nine drivers that ship with Windows.
+
+**Not tested yet:** real printers of any brand, Windows vendor drivers, a real phone, Windows 10 and 11 desktop editions, networks between different providers, Wi-Fi that filters multicast.
 
 ---
 
@@ -201,7 +217,7 @@ If a Windows queue pointed at the host's address we would recreate Mobility Prin
 | Port | `http://127.0.0.1:47632/ipp/print/<id>` | Standard TCP/IP port to `127.0.0.1` |
 | Data | PDF or PWG raster | Driver's own RAW output, forwarded untouched |
 | Settings in the app's print dialog | Standard ones; vendor features are set in the Jambatan window | **Identical dialog to the host, everything** |
-| Limits | Class driver decides which IPP attributes it displays **[U]** | Not possible with protected print mode; drivers that insist on two-way USB communication may refuse a network port **[A]** |
+| Limits | The class driver shows named papers only and ignores ranges, so own sizes are entered in Jambatan and offered by name **[V: CI]** | Not possible with protected print mode; drivers that insist on two-way USB communication may refuse a network port **[A]** |
 
 ## 5. Windows API and Rust feasibility
 
@@ -223,6 +239,7 @@ Non-Rust pieces, kept as small as possible:
 
 * IPP is used **between the operating system and our agent on the same machine**, because that is the interface operating systems understand. It is not used across the network, where it would tie us to addresses and certificates.
 * The agent implements IPP/2.0 with `Print-Job`, `Create-Job`, `Send-Document`, `Validate-Job`, `Cancel-Job`, `Get-Job-Attributes`, `Get-Jobs`, `Get-Printer-Attributes`, `Identify-Printer`, and the attributes in table 5 of PWG 5100.14 (IPP Everywhere 1.1) **[V: P1]**.
+* The class driver of Windows ignores custom size ranges **[V: CI on Windows Server 2025]**. A user therefore adds own sizes per printer ("80 × 200"), which the agent offers as named papers.
 * Capability mapping: `media-supported` including `custom_min_…`/`custom_max_…`, `media-col-database` with a size range, `media-source`, `media-type`, `sides`, `print-color-mode`, `print-quality`, `printer-resolution`, `finishings`, `output-bin`.
 * IPPS is not used on loopback: traffic never leaves the machine. The agent binds only `127.0.0.1` and rejects requests whose `Host` header is not loopback (protects against DNS rebinding from a browser).
 * We do not claim "IPP Everywhere" or "Mopria" certification; those are certification programmes.
@@ -275,7 +292,7 @@ LAN printing never depends on this setting.
 
 ### 7.5 Reconnect rules
 
-* The client holds one connection with a 3 s keep-alive and an 8 s idle timeout, so that a dead path is noticed quickly.
+* The client holds one connection with a 3 s keep-alive, a 10 s idle timeout, and per path a 2 s keep-alive and 6 s timeout, so that a dead path is noticed quickly. A separate watcher asks the host every 3 s whether it still answers.
 * Reconnect immediately on: OS network-change event, multicast sighting of a paired host, user action, new job. Otherwise back off 1, 2, 4 … 30 s, forever.
 * Android does not let native code watch interfaces reliably; Kotlin's `NetworkCallback` calls iroh's `network_change()`.
 * The host never "gives up" either: the engine watches its own endpoint and rebuilds it if it dies.
@@ -284,14 +301,14 @@ LAN printing never depends on this setting.
 
 | Mechanism | Use |
 |---|---|
-| mDNS-style multicast via `iroh-mdns-address-lookup` | **Primary.** Announces key, addresses, and the host name in the user-data field |
+| mDNS-style multicast via `iroh-mdns-address-lookup` | **Primary.** Announces key and addresses. The name is asked for afterwards, over the encrypted connection |
 | QR code / pairing link | First contact; works across networks |
 | Last-known addresses | Fallback where multicast is filtered |
 | Manual `ip:port` | Fallback for routed LANs; the key still has to match |
 | SSDP, WS-Discovery, broadcast | Not used: no benefit over mDNS here |
 | DNS-SD unicast | Not used: needs DNS administration |
 
-Firewall: the host uses UDP **47631** (falls back to a random port if taken) and UDP 5353 for multicast. The installer adds inbound rules for our executable only.
+Firewall: the host uses UDP **47631** (falls back to a random port if taken) and UDP 5353 for multicast. The installer adds an inbound rule for our executable only, for every network profile, because Windows may call a new Wi-Fi "public".
 
 Android: a `MulticastLock` is held while the app or print dialog is active. The app targets API 36. Targeting API 37 makes `ACCESS_LOCAL_NETWORK` mandatory for any LAN traffic **[V: G1]**; that is a planned migration, not a surprise.
 
@@ -352,7 +369,8 @@ If the client changes nothing, no conversion happens and the host's settings are
 
 * The range comes from `DC_MINEXTENT`/`DC_MAXEXTENT` (Windows) or the PPD's custom range (CUPS) and is sent to the client. The client shows width × height fields in mm, checks the range, and can save named sizes ("Receipt 80 × 200"). Saved sizes appear in Android's normal print dialog.
 * Applying: (1) a driver paper within 1 mm is used directly; (2) otherwise `DMPAPER_USER` with width and length; (3) the result is **verified** by asking the driver for the physical page size; (4) if the driver ignored it, a form is created with `AddFormW` and selected; (5) if it still refuses, the job **fails with a clear message** instead of wasting paper.
-* Limit: a printer whose driver has no custom range cannot print custom sizes from the host either.
+* Version 4 drivers take the size through the PrintTicket (`psk:CustomMediaSize`) instead.
+* Limit: a printer whose driver has no custom range cannot print custom sizes from the host either. Such version 4 drivers still report `DC_MINEXTENT`/`DC_MAXEXTENT`, namely the bounds of their named papers **[V: CI, Microsoft Print to PDF]**. Jambatan recognises this and does not offer the field.
 
 ### 9.5 Colour
 
@@ -422,9 +440,8 @@ crates/core      types: capabilities, settings, jobs, protocol messages, pairing
 crates/engine    printer backends (windows, cups, virtual) and renderers (pdf, pwg, image)
 crates/node      iroh endpoint, host engine, client engine (outbox, reconnect), control API
 crates/agent     loopback IPP server and RAW listener for desktop clients
-crates/mobile    JNI library for Android
 apps/desktop     one executable: window, service, command line
-android/         Kotlin shell: PrintService, pairing, print options
+apps/android     Kotlin app: PrintService, pairing, print options; native/ is its JNI library
 installer/       NSIS script
 docs/  tests/
 ```
@@ -433,7 +450,7 @@ Contracts:
 
 * `engine::Backend`: `list()`, `caps(printer)`, `print(printer, document, settings, progress)`, `cancel()`. The platform boundary. Windows, CUPS and a virtual printer (writes PNG pages, used by tests) implement it.
 * `node::Host` / `node::Client`: async API with an event stream; know nothing about any UI.
-* Desktop window ↔ engine: JSON over loopback HTTP with a token, the same whether the engine is a service or in-process.
+* `Node::call(method, json)`: every user interface uses this one interface. The desktop window reaches it over loopback HTTP with a token, whether the engine is a service or in-process; the Android app through JNI.
 
 ## 13. Protocol specification
 
@@ -444,10 +461,13 @@ ALPN `jambatan/1`. QUIC, TLS 1.3, both sides authenticated by raw public key. On
 | `hello {device_name, platform, version}` | `{host_name, version, paired, relay, addrs}` | Only call allowed besides `pair` for unpaired devices |
 | `pair {secret?, device_name}` | `ok` / `pending` / `denied` | `pending`: waits for approval on the host |
 | `printers {}` | list with full capabilities and `caps_rev` | |
-| `submit {job}` | `{offset}` then body then `{state}` | Idempotent by UUID |
+| `submit {job, hold}` | `{offset}` then body then `{state}` | Idempotent by UUID |
 | `jobs {}` / `job {id}` | states | Only the caller's jobs |
 | `cancel {id}` | `ok` | |
 | `release {id, pin}` | `ok` | Held jobs |
+| `retry {id}` | `ok` | Failed or interrupted jobs, only on request |
+| `options {printer, settings}` | capabilities | What the driver allows together with these choices |
+| `ping {}` | `ok` | |
 | `watch {}` | stream of events | Printer list, printer status, job state; also proves liveness |
 
 Errors: `{code, message}` with codes `unpaired`, `forbidden`, `not_found`, `too_large`, `bad_format`, `quota`, `hash_mismatch`, `no_space`, `busy`, `internal`.
@@ -456,12 +476,16 @@ Heartbeat is QUIC keep-alive. Unknown JSON fields are ignored; breaking changes 
 **Capabilities**
 
 ```jsonc
-{ "features": [ { "id": "psk:PageOutputColor", "name": "Color", "group": "color",
-                  "options": [ {"id":"psk:Color","name":"Color"}, … ], "default": "psk:Color" } ],
+{ "features": [ { "id": "color", "name": "Color", "group": "color", "default": "color",
+                  "options": [ {"id":"color","name":"Color"}, {"id":"mono","name":"Black and white","blocked":true} ] },
+                { "id": "pt:…Darkness", "name": "Darkness", "group": "quality", "section": "Print head",
+                  "value": {"kind":"number","min":0,"max":30,"whole":true,"unit":""} } ],
   "media":    [ { "id": "9", "name": "A4", "w_um": 210000, "h_um": 297000 } ],
   "custom_media": { "min_w_um": 76000, "max_w_um": 216000, "min_h_um": 127000, "max_h_um": 1200000 },
   "presets":  [ { "id": "…", "name": "Glossy A6" } ] }
 ```
+
+`color`, `duplex`, `tray`, `media-type`, `resolution` and `collate` have fixed identifiers; every other setting keeps the driver's own. `blocked` marks what the driver refuses together with the present choices. Typed values travel as `Custom.<value>` or, for PINs and passwords, `Secret.<value>`, which is never stored in history.
 
 **Pairing link**: `jambatan://pair/<base32(JSON: host key, one-time secret, name, relay, addresses)>`.
 
@@ -602,8 +626,8 @@ Build a key-addressed, store-and-forward print bridge: **iroh** for transport, *
 
 | | Unknown | Resolved by |
 |---|---|---|
-| U1 | Microsoft IPP Class Driver with our loopback server | Phase 2 on a Windows runner |
-| U2 | Which IPP options (custom size, vendor) that driver displays | Phase 2, then a desktop PC |
+| U1 | Microsoft IPP Class Driver with our loopback server | **Resolved**: installs with `Add-Printer -IppURL` and prints |
+| U2 | Which IPP options (custom size, vendor) that driver displays | **Partly resolved**: no custom range, own sizes by name work. Vendor options: a desktop PC |
 | U3 | Quality of `PTGetPrintCapabilities` from old vendor drivers | Phase 15 hardware |
 | U4 | Multicast on specific phones and routers | Phase 15 |
 | U5 | hayro on unusual real-world PDFs | Phase 15; PDFium is plan B |

@@ -66,10 +66,32 @@ pub async fn remove(q: &Queue) -> Result<()> {
 }
 
 /// Windows reads a printer once. Adding it again makes it look again.
+///
+/// Windows deletes the old port some time after its printer. A printer added
+/// before that gets the dying port and never prints, so this waits, and looks
+/// at the result.
 #[cfg(windows)]
 pub async fn refresh(q: &Queue) -> Result<()> {
-    remove(q).await?;
-    add(q, None).await
+    const SCRIPT: &str = "\
+        $n = $env:J_NAME; \
+        function Port { (Get-Printer -Name $n -ErrorAction SilentlyContinue).PortName }; \
+        function Has($p) { [bool](Get-PrinterPort -Name $p -ErrorAction SilentlyContinue) }; \
+        $default = (Get-CimInstance Win32_Printer -Filter 'Default=TRUE' -ErrorAction SilentlyContinue).Name -eq $n; \
+        for ($try = 1; ; $try++) { \
+            $old = Port; \
+            if ($old) { \
+                Remove-Printer -Name $n; \
+                for ($i = 0; $i -lt 40 -and (Has $old); $i++) { \
+                    Remove-PrinterPort -Name $old -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 } }; \
+            Add-Printer -Name $n -IppURL $env:J_URL; \
+            Start-Sleep -Seconds 2; \
+            if (Has (Port)) { break }; \
+            if ($try -eq 3) { throw 'Windows did not make a port for the printer' } }; \
+        if ($default) { (New-Object -ComObject WScript.Network).SetDefaultPrinter($n) }; \
+        \"port $old replaced by $(Port), try $try, waited $i\"";
+    let said = powershell(SCRIPT, &[("J_NAME", &q.os_name), ("J_URL", &uri(q, "http"))]).await?;
+    tracing::info!("{}: {}", q.os_name, said.trim());
+    Ok(())
 }
 
 #[cfg(unix)]

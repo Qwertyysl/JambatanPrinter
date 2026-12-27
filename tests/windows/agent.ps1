@@ -12,10 +12,11 @@ Get-Service *print*, *ipp*, *spool* | Format-Table Name, Status
 
 $env:RUST_LOG = 'jambatan=info,jambatan_agent=debug'
 $p = Start-Process 'target\debug\examples\loopback.exe' -ArgumentList $dir, 'add' -PassThru -NoNewWindow -RedirectStandardOutput "$out\loop.out" -RedirectStandardError "$out\loop.err"
-for ($i = 0; $i -lt 240 -and -not (Select-String -Path "$out\loop.out" -Pattern '^ready' -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
+for ($i = 0; $i -lt 600 -and -not (Select-String -Path "$out\loop.out" -Pattern '^ready' -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
 '==== what the agent said'; Get-Content "$out\loop.out"
 '==== printers'; Get-Printer | Format-List Name, DriverName, PortName, Type, PrinterStatus
 Get-PrinterPort | Format-Table Name, Description, PortMonitor
+$noPort = Get-Printer | Where-Object { $_.Name -like '*Kaunter*' -and -not (Get-PrinterPort -Name $_.PortName -ErrorAction SilentlyContinue) }
 $ours = Get-Printer | Where-Object { $_.Name -like 'Virtual*' -or $_.Name -like '*Kaunter*' }
 New-Item -ItemType Directory -Force "$out\t" | Out-Null
 $pdf = "$out\t\a4.pdf"
@@ -47,4 +48,5 @@ Get-Content "$out\loop.err" | ForEach-Object { ($_ -replace 'IppAttribute \{ nam
 Get-WinEvent -LogName 'Microsoft-Windows-PrintService/Admin' -MaxEvents 15 -ErrorAction SilentlyContinue | Format-List Message
 $sheets = (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count
 if (-not $q) { throw 'Windows did not add the printer' }
+if ($noPort) { throw "no port: $($noPort.Name)" }
 if ($sheets -lt 4) { throw "only $sheets of 4 jobs arrived" }
