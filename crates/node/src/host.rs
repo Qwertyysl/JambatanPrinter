@@ -769,6 +769,7 @@ async fn answer(n: &Arc<Inner>, id: &str, conn: &Connection, mut send: SendStrea
         (Request::Pair { secret, device_name, platform }, _) => {
             Ok(Reply::Paired { status: n.pair_request(id, secret.as_deref(), &device_name, &platform) })
         }
+        (Request::Ping, _) => Ok(Reply::Ok),
         (_, None) => Err(RemoteError::new(ErrorCode::Unpaired, "this device is not approved yet").into()),
         (Request::Printers, Some(d)) => Ok(Reply::Printers { printers: n.printers_for(&d) }),
         (Request::Jobs, Some(_)) => Ok(Reply::Jobs {

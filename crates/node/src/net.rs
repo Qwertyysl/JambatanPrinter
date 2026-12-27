@@ -33,6 +33,10 @@ async fn bind(n: &Inner, port: u16) -> Result<(Endpoint, MdnsAddressLookup)> {
     let transport = QuicTransportConfig::builder()
         .max_idle_timeout(Some(Duration::from_secs(10).try_into()?))
         .keep_alive_interval(Duration::from_secs(3))
+        // A path that went silent, because the other side has a new address,
+        // must not hold up a job for long.
+        .default_path_keep_alive_interval(Duration::from_secs(2))
+        .default_path_max_idle_timeout(Duration::from_secs(6))
         .build();
     let mut builder = builder.secret_key(n.key.clone()).transport_config(transport);
     if n.is_host() {
@@ -42,14 +46,20 @@ async fn bind(n: &Inner, port: u16) -> Result<(Endpoint, MdnsAddressLookup)> {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
     }
     let ep = builder.bind().await?;
-    let mdns = MdnsAddressLookup::builder()
-        // Only computers that share printers announce themselves.
-        .advertise(n.is_host())
-        .service_name(SERVICE)
-        .build(ep.id())
-        .map_err(|e| anyhow::anyhow!("multicast is not available: {e}"))?;
-    ep.address_lookup()?.add(mdns.clone());
-    Ok((ep, mdns))
+    let mdns = |advertise| {
+        MdnsAddressLookup::builder()
+            .advertise(advertise)
+            .service_name(SERVICE)
+            .discovery_cadence(Duration::from_secs(2))
+            .build(ep.id())
+            .map_err(|e| anyhow::anyhow!("multicast is not available: {e}"))
+    };
+    // Only computers that share printers announce themselves.
+    ep.address_lookup()?.add(mdns(n.is_host())?);
+    // The one inside the endpoint does not report a host while the endpoint
+    // itself is looking for it. This one always does.
+    let watcher = mdns(false)?;
+    Ok((ep, watcher))
 }
 
 /// Never returns. Whatever goes wrong, it builds the endpoint again.

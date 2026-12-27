@@ -45,6 +45,8 @@ pub enum Request {
     Retry {
         id: String,
     },
+    /// Is anybody there?
+    Ping,
     Watch,
 }
 

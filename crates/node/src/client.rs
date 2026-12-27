@@ -67,6 +67,8 @@ struct Near {
     addr: Option<EndpointAddr>,
     name: Option<String>,
     asked: bool,
+    /// We already tried to replace a relayed connection by this address.
+    tried: bool,
 }
 
 pub struct ClientState {
@@ -157,6 +159,7 @@ pub fn start(n: &Arc<Inner>) {
 
 /// A host announced itself on the local network.
 pub fn seen(n: &Arc<Inner>, info: &EndpointInfo) {
+    tracing::debug!(id = %info.endpoint_id.fmt_short(), addrs = ?info.to_endpoint_addr().addrs, "announced");
     let id = info.endpoint_id.to_string();
     if id == n.id() {
         return;
@@ -169,6 +172,7 @@ pub fn seen(n: &Arc<Inner>, info: &EndpointInfo) {
             return;
         }
         e.addr = Some(addr);
+        e.tried = false;
     }
     if let Some(l) = lock(&n.client.live).get(&id)
         && l.link != Link::Online
@@ -319,6 +323,19 @@ async fn session(n: &Arc<Inner>, host: &Host, work: &Arc<Notify>) -> Result<()> 
     tracing::info!(host = host.name, "connected");
 
     let _sender = AbortOnDrop(tokio::spawn(deliver(n.clone(), id.clone(), conn.clone(), work.clone())));
+    // Hearing the host does not prove that it hears us.
+    let _pulse = AbortOnDrop(tokio::spawn({
+        let conn = conn.clone();
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                if !matches!(tokio::time::timeout(Duration::from_secs(8), wire::ask(&conn, &Request::Ping)).await, Ok(Ok(_))) {
+                    conn.close(0u32.into(), b"silent");
+                    return;
+                }
+            }
+        }
+    }));
     // Frames must be read in one go, so reading lives in its own task.
     let (tx, mut rx) = tokio::sync::mpsc::channel(64);
     let _reader = AbortOnDrop(tokio::spawn(async move {
@@ -332,7 +349,12 @@ async fn session(n: &Arc<Inner>, host: &Host, work: &Arc<Notify>) -> Result<()> 
         match tokio::time::timeout(Duration::from_secs(6), rx.recv()).await.context("connection lost")? {
             Some(Event::PrintersChanged) => refresh(n, &id, &conn).await?,
             Some(Event::Job { job }) => n.apply(&id, *job),
-            Some(_) => {}
+            Some(_) => {
+                if via(&conn) == "relay" && n.found_shortcut(&id) {
+                    n.set_link(&id, |l| l.wake.notify_one());
+                    bail!("the host is nearby now");
+                }
+            }
             None => bail!("connection lost"),
         }
         if n.host_record(&id).is_none() {
@@ -456,6 +478,18 @@ async fn upload(n: &Arc<Inner>, conn: &Connection, item: &Item) -> Result<()> {
 impl Inner {
     fn outbox(&self, id: &str) -> PathBuf {
         self.dir.join(OUTBOX).join(id)
+    }
+
+    /// The host was seen on this network while we talk to it through a relay.
+    /// True once per address, and never while a document is on its way.
+    fn found_shortcut(&self, id: &str) -> bool {
+        if lock(&self.client.items).values().any(|i| i.job.host_id == id && i.job.state == JobState::Sending) {
+            return false;
+        }
+        let mut near = lock(&self.client.near);
+        let Some(e) = near.get_mut(id).filter(|e| e.addr.is_some() && !e.tried) else { return false };
+        e.tried = true;
+        true
     }
 
     fn host_record(&self, id: &str) -> Option<Host> {

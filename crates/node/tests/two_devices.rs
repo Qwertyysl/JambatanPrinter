@@ -260,3 +260,104 @@ async fn a_crash_while_printing_asks_a_person() {
     host.call("host.job_retry", json!({ "id": id })).await.unwrap();
     until(|| async { state().await == "done" }).await;
 }
+
+/// The answer to a finished upload gets lost. The client cannot know that the
+/// host has the job, so it sends it again, and still one copy comes out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_answer_does_not_print_twice() {
+    use jambatan_core::proto::*;
+    let r = Rig::new().await;
+    let link = r.host.call("host.pair_begin", Value::Null).await.unwrap();
+    let link = jambatan_core::pairing::PairingLink::parse(link["link"].as_str().unwrap()).unwrap();
+
+    async fn send(s: &mut iroh::endpoint::SendStream, req: &Request) {
+        let body = serde_json::to_vec(req).unwrap();
+        s.write_all(&(body.len() as u32).to_be_bytes()).await.unwrap();
+        s.write_all(&body).await.unwrap();
+    }
+    async fn recv(r: &mut iroh::endpoint::RecvStream) -> Reply {
+        let mut len = [0; 4];
+        r.read_exact(&mut len).await.unwrap();
+        let mut body = vec![0; u32::from_be_bytes(len) as usize];
+        r.read_exact(&mut body).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+    let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .bind()
+        .await
+        .unwrap();
+    let mut addr = iroh::EndpointAddr::new(link.host_id.parse().unwrap());
+    for a in &link.addrs {
+        addr = addr.with_ip_addr(a.parse().unwrap());
+    }
+    let conn = ep.connect(addr.clone(), ALPN).await.unwrap();
+    let (mut s, mut rx) = conn.open_bi().await.unwrap();
+    send(&mut s, &Request::Pair { secret: Some(link.secret), device_name: "raw".into(), platform: String::new() }).await;
+    assert!(matches!(recv(&mut rx).await, Reply::Paired { status: PairStatus::Accepted }));
+
+    let pdf = make_pdf(1, false);
+    let id = new_id();
+    let job: Job = serde_json::from_value(json!({
+        "id": id, "host_id": "", "printer_id": jambatan_engine::printer_id(COLOR_PRINTER), "format": "pdf",
+        "size": pdf.len(), "hash": blake3::hash(&pdf).to_hex().as_str(), "state": "waiting", "created_ms": 1,
+    }))
+    .unwrap();
+    let submit = Request::Submit { job: Box::new(job), hold: false };
+
+    // First half only, then the line drops.
+    let (mut s, mut rx) = conn.open_bi().await.unwrap();
+    send(&mut s, &submit).await;
+    assert!(matches!(recv(&mut rx).await, Reply::Submit { offset: Some(0), .. }));
+    s.write_all(&pdf[..300]).await.unwrap();
+    let stored = r.dir.path().join("host/jobs").join(&id).join("document");
+    until(|| async { std::fs::metadata(&stored).is_ok_and(|m| m.len() == 300) }).await;
+    conn.close(0u32.into(), b"");
+
+    // The rest, but the line drops before the answer is read.
+    let conn = ep.connect(addr.clone(), ALPN).await.unwrap();
+    let (mut s, mut rx) = conn.open_bi().await.unwrap();
+    send(&mut s, &submit).await;
+    let Reply::Submit { offset: Some(300), .. } = recv(&mut rx).await else { panic!("did not resume") };
+    s.write_all(&pdf[300..]).await.unwrap();
+    until(|| async { r.host.call("host.jobs", Value::Null).await.unwrap()[0]["state"] == "done" }).await;
+    conn.close(0u32.into(), b"");
+
+    // Asked again, the host says that it has the job and wants no data.
+    let conn = ep.connect(addr, ALPN).await.unwrap();
+    let (mut s, mut rx) = conn.open_bi().await.unwrap();
+    send(&mut s, &submit).await;
+    let Reply::Submit { offset: None, job } = recv(&mut rx).await else { panic!("wants the document again") };
+    assert_eq!(job.state, JobState::Done);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(r.sheets().len(), 1);
+}
+
+/// The connection is cut again and again while jobs are on their way.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unstable_connection_loses_and_repeats_nothing() {
+    let r = Rig::paired().await;
+    let file = r.dir.path().join("big.pdf");
+    let mut pdf = make_pdf(1, false);
+    // Something to transfer; readers ignore what follows a comment sign.
+    pdf.extend(b"\n%");
+    pdf.resize(3_000_000, b'x');
+    pdf.extend(make_pdf(1, false).split_off(5));
+    std::fs::write(&file, &pdf).unwrap();
+    let mut ids = vec![];
+    for i in 0..8 {
+        ids.push(r.print(&file, json!({ "doc_name": format!("job {i}") })).await.unwrap());
+        tokio::time::sleep(Duration::from_millis(37 * i)).await;
+        if i % 2 == 0 { &r.client } else { &r.host }.shutdown().await;
+    }
+    for id in &ids {
+        r.state(id, JobState::Done).await;
+    }
+    let mut names: Vec<String> = r
+        .sheets()
+        .iter()
+        .map(|s| serde_json::from_slice::<Value>(&std::fs::read(s.join("job.json")).unwrap()).unwrap()["document"].to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, (0..8).map(|i| format!("\"job {i}\"")).collect::<Vec<_>>());
+}
