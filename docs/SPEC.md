@@ -54,7 +54,7 @@ One computer (the **host**) has the printer. Phones and other computers (the **c
 
 **Two internets.** Printing between networks that cannot reach each other, and hosts that move between them, were tested with the shared core in Linux network namespaces, through an own relay and through iroh's public relays. The emulator test changes from Wi-Fi to mobile data, but both reach the computer through the same machine.
 
-**First real use (27 December 2026, version 0.1.0, a PC with an Epson L3250):** no printer listed and "No network". Two faults in the design explain it: the list waited for every driver, and the network waited for WMI without a time limit and needed the multicast port. All three are gone in 0.1.1 and covered by tests that break them on purpose (`apps/desktop/tests/broken_drivers.rs`, `crates/node/tests/no_multicast.rs`, WMI frozen in `tests/windows/app.ps1`). Which of them hit that PC is not known until its log is seen.
+**First real use (27 December 2026, version 0.1.0, a PC with an Epson L3250):** no printer listed and "No network". Three faults in the design can cause it: the list waited for every driver, and the network waited for WMI without a time limit and needed the multicast port. With WMI frozen, 0.1.0 stayed off the network without an error **[V: CI]**, but still listed its printers; a missing list was only reproduced with a virtual driver that hangs. All three are gone in 0.1.1 and covered by tests that break them on purpose (`apps/desktop/tests/broken_drivers.rs`, `crates/node/tests/no_multicast.rs`, WMI frozen in `tests/windows/app.ps1`). Which of them hit that PC is not known until its log is seen.
 
 **Not tested yet:** real printers of any brand, Windows vendor drivers, a real phone (the emulator runs the x86-64 library; the ARM ones have only been built), Windows 10 and 11 desktop editions, networks of two real providers, Wi-Fi that filters multicast.
 
@@ -540,7 +540,7 @@ Wording rule: no IP addresses, keys or ports on normal screens. "Waiting for *Sh
 
 | Metric | Target | Measured in CI |
 |---|---|---|
-| Host idle RAM / CPU | < 40 MB service, < 0.5 % CPU | working set / private: service 37 / 10 MB, tray 31 / 5 MB, window 62 / 274 MB (Windows Server 2025 without a graphics card; why the window reserves that much was not investigated). CPU not measured |
+| Host idle RAM / CPU | < 40 MB service, < 0.5 % CPU | working set / private: service with its driver process 42 / 10 MB, tray with its driver process 48 / 6 MB, window 62 / 275 MB (Windows Server 2025 without a graphics card; why the window reserves that much was not investigated). CPU not measured |
 | App on the phone | none | 46 MB PSS (Android 15 emulator) |
 | Window start | < 1 s | not measured |
 | LAN discovery | < 3 s | 0.4 s to pair on one switch (Linux namespaces) |
