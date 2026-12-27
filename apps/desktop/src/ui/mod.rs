@@ -300,9 +300,9 @@ impl App {
             let error = snap.status["error"].as_str().unwrap_or_default();
             let online = snap.status["online"] == true;
             let (color, text) = match (online, snap.status["relay"].is_string()) {
-                (true, true) => (style::GOOD, t("Boleh dihubungi dari mana-mana rangkaian", "Reachable from any network")),
-                (true, false) => (style::GOOD, t("Boleh dihubungi di rangkaian ini", "Reachable on this network")),
-                _ => (style::WARN, t("Tiada rangkaian. Akan sambung sendiri.", "No network. Reconnects by itself.")),
+                (true, true) => (style::GOOD, t("Sedia di semua rangkaian", "Ready on any network")),
+                (true, false) => (style::GOOD, t("Sedia di rangkaian ini", "Ready on this network")),
+                _ => (style::WARN, t("Tiada rangkaian", "No network")),
             };
             let r = ui.horizontal_wrapped(|ui| {
                 style::dot(ui, color);

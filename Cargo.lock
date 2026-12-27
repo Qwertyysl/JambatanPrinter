@@ -2761,6 +2761,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "jambatan-android"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "iroh",
+ "jambatan-core",
+ "jambatan-node",
+ "jni 0.21.1",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "jambatan-core"
 version = "0.1.0"
 dependencies = [

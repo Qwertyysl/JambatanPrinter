@@ -2,7 +2,8 @@
 //!
 //! `node <dir> <name> host|client`, then one `method {json}` per line on
 //! standard input. `host` shares a virtual printer that writes pictures.
-//! Set `JAMBATAN_RELAY` to use an own relay; otherwise the internet is off.
+//! Set `JAMBATAN_RELAY` to the address of an own relay or to `public`;
+//! otherwise the internet is off.
 
 use jambatan_engine::virtual_printer::VirtualBackend;
 use jambatan_node::{Node, Options};
@@ -30,7 +31,8 @@ async fn main() -> anyhow::Result<()> {
         force_offline: relay.is_none(),
     })?;
     if let Some(r) = relay {
-        node.call("settings.set", json!({ "internet": "own", "relay_url": r })).await?;
+        let s = if r == "public" { json!({ "internet": r }) } else { json!({ "internet": "own", "relay_url": r }) };
+        node.call("settings.set", s).await?;
     }
     let start = Instant::now();
     let mut rev = node.revision();

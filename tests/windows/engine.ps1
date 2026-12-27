@@ -68,12 +68,18 @@ $pdf = 'Microsoft Print to PDF'
 Run 'A4 as set on the host' $pdf "$out\a4.pdf" '{}' "$out\r-default.pdf"
 Run 'A4 on A4 paper' $pdf "$out\a4.pdf" '{"media":{"w_um":210000,"h_um":297000}}' "$out\r-a4.pdf"
 Run 'mono' $pdf "$out\a4.pdf" '{"features":{"color":"mono"}}' "$out\r-mono.pdf"
-Run 'receipt with its own size' $pdf "$out\receipt.pdf" '{"media_from_document":true}' "$out\r-receipt.pdf"
+# This driver has named papers only. It must say so, not print on the wrong one.
+$caps = Get-Content "$out\caps-Microsoft_Print_to_PDF.json" -Raw | ConvertFrom-Json
+if ($caps.custom_media) { $failed += 'Print to PDF offers sizes that it refuses' }
+$refused = (& $tool $pdf "$out\receipt.pdf" '{"media_from_document":true}' "$out\r-receipt.pdf" 2>&1) -join ' '
+$refused
+if ($refused -notmatch 'custom paper sizes') { $failed += 'own size on Print to PDF is refused with the reason' }
 Run 'two copies' $pdf "$out\a4.pdf" '{"copies":2}' "$out\r-copies.pdf"
 foreach ($p in $extra.Keys) {
     "==== $p"
     & $tool $p "$out\a4.pdf" '{"features":{"color":"mono"}}'
     & $tool $p "$out\receipt.pdf" '{"media_from_document":true}'
+    if ($p -match 'Imagesetter' -and $LASTEXITCODE -ne 0) { $failed += "$p with its own size" }
     if (Test-Path $extra[$p]) { Get-Item $extra[$p] | Format-Table Name, Length }
 }
 Get-ChildItem $out | Format-Table Name, Length

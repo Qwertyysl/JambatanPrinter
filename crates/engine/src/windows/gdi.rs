@@ -208,6 +208,14 @@ fn custom_by_ticket(p: &Printer, dm: &DevMode, w: u32, h: u32) -> Result<DevMode
     checked(p, &pt.devmode(&pt.merge(&base, &delta)?)?)
 }
 
+pub(super) fn size_in_ticket(p: &Printer, dm: &DevMode, w: u32, h: u32) -> bool {
+    let asked = || -> Result<bool> {
+        let pt = Provider::open(p)?;
+        Ok(ticket::custom_media(&pt.capabilities(&pt.ticket(dm)?)?, w, h)?.1.is_empty())
+    };
+    asked().unwrap_or(false)
+}
+
 /// Registers a paper size with Windows. Needs administrator rights, which the
 /// Jambatan service has.
 fn add_form(p: &Printer, name: &str, w: u32, h: u32) -> Result<()> {
@@ -469,7 +477,8 @@ pub fn print(p: &Printer, base: DevMode, req: &PrintRequest<'_>, mut warnings: V
     let mono = s.features.get(f::COLOR).is_some_and(|c| c == f::COLOR_OFF);
     warnings.retain(|w| w != "color=mono");
 
-    let caps = Caps { media: p.papers(Some(&dm)), custom_media: p.custom_range(Some(&dm)), ..Default::default() };
+    let media = p.papers(Some(&dm));
+    let caps = Caps { custom_media: p.custom_range(&dm, &media), media, ..Default::default() };
     let first = if s.media_from_document { Some(page_media(&doc, pages[0])) } else { s.media.clone() };
     if let Some(m) = &first {
         dm = set_media(p, &dm, &caps, m)?;

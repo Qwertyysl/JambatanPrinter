@@ -183,13 +183,35 @@ impl Printer {
             .collect()
     }
 
-    fn custom_range(&self, dm: Option<&DevMode>) -> Option<CustomMedia> {
-        let (lo, hi) = (self.number(DC_MINEXTENT, dm), self.number(DC_MAXEXTENT, dm));
+    /// The sizes that a user may type in, if the driver takes any.
+    fn custom_range(&self, dm: &DevMode, papers: &[Media]) -> Option<CustomMedia> {
+        let now = Some(dm);
+        let (lo, hi) = (self.number(DC_MINEXTENT, now), self.number(DC_MAXEXTENT, now));
         // Two 16-bit numbers in tenths of a millimetre: width, then length.
         let split = |v: i32| ((v as u32 & 0xffff) * 100, (v as u32 >> 16) * 100);
         let ((w0, h0), (w1, h1)) = (split(lo), split(hi));
-        (lo != -1 && hi != -1 && w1 > w0 && h1 > h0)
-            .then_some(CustomMedia { min_w_um: w0, max_w_um: w1, min_h_um: h0, max_h_um: h1 })
+        if lo == -1 || hi == -1 || w1 <= w0 || h1 <= h0 {
+            return None;
+        }
+        // For version 4 drivers without custom sizes, Windows answers with the
+        // smallest and largest of their named papers.
+        let beyond = papers.iter().all(|m| m.w_um > w0 + 200)
+            || papers.iter().all(|m| m.h_um > h0 + 200)
+            || papers.iter().all(|m| m.w_um + 200 < w1)
+            || papers.iter().all(|m| m.h_um + 200 < h1);
+        let real = beyond
+            || self.driver_version() != Some(4)
+            || self.array::<u16>(DC_PAPERS, 1, now).contains(&(DMPAPER_USER as u16))
+            || gdi::size_in_ticket(self, dm, w1, h1);
+        real.then_some(CustomMedia { min_w_um: w0, max_w_um: w1, min_h_um: h0, max_h_um: h1 })
+    }
+
+    fn driver_version(&self) -> Option<u32> {
+        let mut need = 0;
+        let _ = unsafe { GetPrinterDriverW(self.handle, PCWSTR::null(), 2, None, &mut need) };
+        let mut buf = Buffer::new(need);
+        unsafe { GetPrinterDriverW(self.handle, PCWSTR::null(), 2, Some(buf.bytes()), &mut need) }.ok().ok()?;
+        Some(unsafe { buf.items::<DRIVER_INFO_2W>(1) }[0].cVersion)
     }
 
     /// Everything the driver offers, with `base` as the current choice.
@@ -248,7 +270,8 @@ impl Printer {
             Err(e) => tracing::info!("no driver-specific settings: {e:#}"),
         }
 
-        (c.media, c.custom_media) = (self.papers(now), self.custom_range(now));
+        c.media = self.papers(now);
+        c.custom_media = self.custom_range(base, &c.media);
         if let Ok(m) = gdi::measure(self, base) {
             let (w, h) = if base.is_landscape() { (m.paper_h, m.paper_w) } else { (m.paper_w, m.paper_h) };
             let id = base.paper_id();

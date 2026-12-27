@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Uses the app on an emulator as a person would.
+
+run.py <app.apk> <printing.apk> <node example> <output folder>
+"""
+import json, os, re, subprocess, sys, tempfile, threading, queue, time
+import xml.etree.ElementTree as ET
+
+APK, PRINTING, NODE, OUT = sys.argv[1:5]
+os.makedirs(OUT, exist_ok=True)
+work = tempfile.mkdtemp()
+failed = []
+
+
+def adb(*a, check=True):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=120)
+    out = r.stdout.decode(errors="replace")
+    if check and r.returncode:
+        raise RuntimeError(f"adb {a}: {out}{r.stderr.decode(errors='replace')}")
+    return out
+
+
+def shell(cmd, check=True):
+    return adb("shell", cmd, check=check).strip()
+
+
+def picture(name):
+    png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout
+    with open(f"{OUT}/{name}.png", "wb") as f:
+        f.write(png)
+
+
+def check(name, ok):
+    print("ok     " if ok else "FAILED ", name, flush=True)
+    if not ok:
+        failed.append(name)
+        picture("failed-" + re.sub(r"\W+", "-", name))
+        with open(f"{OUT}/failed-" + re.sub(r"\W+", "-", name) + ".xml", "w") as f:
+            f.write(ET.tostring(screen(), encoding="unicode"))
+    return ok
+
+
+def screen():
+    for _ in range(5):
+        shell("uiautomator dump /data/local/tmp/ui.xml", check=False)
+        try:
+            return ET.fromstring(shell("cat /data/local/tmp/ui.xml", check=False))
+        except ET.ParseError:
+            time.sleep(1)
+    return ET.Element("none")
+
+
+def find(want):
+    """A text, or a resource id that starts with `id/`."""
+    for n in screen().iter("node"):
+        if want.startswith("id/") and n.get("resource-id", "").endswith(":" + want):
+            return n
+        if want in (n.get("text"), n.get("content-desc")):
+            return n
+    return None
+
+
+def wait(want, seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        n = find(want)
+        if n is not None:
+            return n
+        time.sleep(0.5)
+    return None
+
+
+def tap(want, seconds=30, scroll=False):
+    n = wait(want, 2 if scroll else seconds)
+    for _ in range(8 if scroll else 0):
+        if n is not None:
+            break
+        shell("input swipe 500 1500 500 900 300")
+        n = wait(want, 2)
+    if n is None:
+        check(f"finds {want}", False)
+        raise RuntimeError(f"no {want} on the screen")
+    x0, y0, x1, y1 = map(int, re.findall(r"\d+", n.get("bounds")))
+    shell(f"input tap {(x0 + x1) // 2} {(y0 + y1) // 2}")
+    time.sleep(0.7)
+
+
+def until(seconds, test):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(1)
+    return False
+
+
+class Computer:
+    """The computer with the printer: the real core with a virtual printer."""
+
+    def start(self):
+        env = dict(os.environ, JAMBATAN_RELAY="public", RUST_LOG="warn")
+        self.p = subprocess.Popen([NODE, f"{work}/host", "PC Kedai", "host"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=open(f"{OUT}/computer.log", "a"), text=True, env=env)
+        self.q = queue.Queue()
+        threading.Thread(target=lambda p, q: [q.put(l) for l in p.stdout], args=(self.p, self.q), daemon=True).start()
+
+    def stop(self):
+        self.p.kill()
+        self.p.wait()
+
+    def ask(self, method, args=None):
+        self.p.stdin.write(f"{method} {json.dumps(args)}\n")
+        self.p.stdin.flush()
+        while True:
+            l = self.q.get(timeout=20)
+            if l[:2] == "= ":
+                return json.loads(l[2:])
+            if l[:2] == "! ":
+                raise RuntimeError(l)
+
+    def done(self, name):
+        return [j for j in self.ask("host.jobs") if j["doc_name"] == name and j["state"] == "done"]
+
+
+def share(name):
+    """Shares a PDF from the phone's downloads with Jambatan."""
+    c = "0 0 1 rg 72 698 72 72 re f"
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << >> >>",
+            f"<< /Length {len(c)} >>\nstream\n{c}\nendstream"]
+    with open(f"{work}/{name}", "w") as f:
+        f.write("%PDF-1.4\n" + "".join(f"{i} 0 obj\n{o}\nendobj\n" for i, o in enumerate(objs, 1)) + "trailer << /Size 5 /Root 1 0 R >>\n%%EOF\n")
+    adb("push", f"{work}/{name}", f"/sdcard/Download/{name}")
+    shell(f"content call --method scan_volume --uri content://media --arg external_primary", check=False)
+    row = ""
+    for _ in range(20):
+        row = shell(f"content query --uri content://media/external/file --projection _id --where \"_display_name='{name}'\"")
+        if "_id=" in row:
+            break
+        time.sleep(1)
+    uri = "content://media/external/file/" + re.search(r"_id=(\d+)", row)[1]
+    shell("input keyevent HOME")
+    shell(f"am start -W -a android.intent.action.SEND -t application/pdf --eu android.intent.extra.STREAM {uri} --grant-read-uri-permission -n app.jambatan/.PrintActivity")
+
+
+def main(pc):
+    link = pc.ask("host.pair_begin")["link"]
+    adb("install", "-r", APK)
+    adb("install", "-r", PRINTING)
+    shell("logcat -c", check=False)
+    # Stops the hints that Android shows over a program on its first start.
+    shell("settings put secure immersive_mode_confirmations confirmed", check=False)
+
+    print("==== first start", flush=True)
+    shell("am start -W -n app.jambatan/.MainActivity")
+    check("starts and shows what to do", wait("Scan QR code", 60) is not None)
+    picture("1-start")
+
+    print("==== pairing by link", flush=True)
+    shell(f"am start -W -a android.intent.action.VIEW -d '{link}'")
+    check("asks before it connects", wait("Connect to this computer?") is not None)
+    tap("Connect")
+    n = wait("Allow", 8)  # notifications, Android 13 and later
+    if n is not None:
+        tap("Allow")
+    check("shows the printers of the computer", wait("Virtual Colour Printer", 60) is not None)
+    picture("2-printers")
+
+    print("==== a shared PDF, on the Wi-Fi", flush=True)
+    share("one.pdf")
+    check("print screen shows the file", wait("one.pdf") is not None)
+    picture("3-print")
+    tap("Paper", scroll=True)
+    check("own paper size is offered", wait("Custom size") is not None)
+    picture("4-paper")
+    tap("Custom size")
+    for want, value in (("Width", "80"), ("Height", "200")):
+        tap(want)
+        shell("input keyevent KEYCODE_MOVE_END; input keyevent " + "KEYCODE_DEL " * 8 + f"; input text {value}")
+    picture("5-own-size")
+    tap("OK")
+    # Closes the keyboard only if it is still there.
+    if "mInputShown=true" in shell("dumpsys input_method | grep mInputShown", check=False):
+        shell("input keyevent BACK")
+    tap("Print")
+    check("the PDF is printed", until(60, lambda: pc.done("one.pdf")))
+    s = pc.done("one.pdf")[0]["settings"] if pc.done("one.pdf") else {}
+    print("  ", s)
+    m = s.get("media") or {}
+    check("on the paper that was typed in", (m.get("w_um"), m.get("h_um")) == (80000, 200000))
+
+    print("==== Android's own print screen", flush=True)
+    shell("am start -n test.printing/.Main")
+    tap("id/destination_spinner", 60)
+    picture("6-destinations")
+    if wait("Virtual Colour Printer", 10) is None:
+        tap("All printers…")
+    tap("Virtual Colour Printer", 30)
+    if wait("Use Jambatan?", 5) is not None:
+        tap("OK")
+    time.sleep(3)
+    tap("id/expand_collapse_handle")
+    picture("7-android-print")
+    tap("id/more_options_button")
+    check("more options shows the driver's settings", wait("Colour tone", 20) is not None or wait("Colour", 2) is not None)
+    picture("8-more-options")
+    tap("Colour tone", scroll=True)
+    tap("Vivid")
+    tap("OK")
+    time.sleep(2)
+    tap("id/print_button")
+    check("a job from another app is printed", until(60, lambda: pc.done("From an app")))
+    s = pc.done("From an app")[0]["settings"] if pc.done("From an app") else {}
+    print("  ", s)
+    check("with the setting from more options", s.get("features", {}).get("vendor:ColorTone") == "vivid")
+
+    print("==== from Wi-Fi to mobile data", flush=True)
+    shell("svc wifi disable")
+    share("two.pdf")
+    tap("Print", 30)
+    check("prints over mobile data", until(90, lambda: pc.done("two.pdf")))
+    shell("svc wifi enable")
+
+    print("==== the computer is off for a while", flush=True)
+    pc.stop()
+    share("three.pdf")
+    time.sleep(3)
+    tap("Print", 30)
+    shell("am start -W -n app.jambatan/.MainActivity --ei page 1")
+    check("the job waits on the phone", wait("three.pdf") is not None)
+    time.sleep(5)
+    picture("9-waiting")
+    # The app is in the background when the computer comes back.
+    shell("input keyevent HOME")
+    time.sleep(20)
+    pc.start()
+    check("and is printed when the computer is back", until(150, lambda: pc.done("three.pdf")))
+    shell("am start -W -n app.jambatan/.MainActivity --ei page 1")
+    time.sleep(3)
+    picture("10-jobs")
+
+    print("==== Malay", flush=True)
+    shell("cmd locale set-app-locales app.jambatan --user 0 --locales ms", check=False)
+    shell("am start -W -n app.jambatan/.MainActivity --ei page 2")
+    time.sleep(3)
+    picture("11-tetapan")
+    shell("am start -W -n app.jambatan/.MainActivity --ei page 0")
+    time.sleep(3)
+    picture("12-printer")
+    print(shell("dumpsys meminfo app.jambatan | grep -E 'TOTAL PSS|TOTAL:'", check=False))
+
+
+computer = Computer()
+computer.start()
+try:
+    main(computer)
+except Exception as e:  # the log below tells more than a traceback
+    print("stopped:", e, flush=True)
+    failed.append(str(e))
+    picture("stopped")
+finally:
+    computer.stop()
+    with open(f"{OUT}/logcat.txt", "w") as f:
+        f.write(adb("logcat", "-d", check=False))
+    crash = adb("logcat", "-b", "crash", "-d", check=False)
+    if "app.jambatan" in crash:
+        failed.append("crashed")
+        print(crash)
+if failed:
+    sys.exit("failed: " + "; ".join(failed))

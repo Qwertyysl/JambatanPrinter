@@ -15,8 +15,14 @@ function Wait-Until($seconds, $test) { for ($i = 0; $i -lt $seconds; $i++) { if 
 
 Set-Service Spooler -StartupType Automatic; Start-Service Spooler
 Add-PrinterDriver -Name 'Microsoft PS Class Driver'
-Add-PrinterPort -Name "$out\real.ps"
-Add-Printer -Name 'Kaunter PS' -DriverName 'Microsoft PS Class Driver' -PortName "$out\real.ps"
+# A printer on the network, as Windows sees it.
+$net = Start-Job -ArgumentList "$out\real.ps" {
+    param($file)
+    $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 9100); $l.Start()
+    while ($true) { $c = $l.AcceptTcpClient(); $f = [IO.File]::Open($file, 'Append'); $c.GetStream().CopyTo($f); $f.Close(); $c.Close() }
+}
+Add-PrinterPort -Name net9100 -PrinterHostAddress 127.0.0.1 -PortNumber 9100
+Add-Printer -Name 'Kaunter PS' -DriverName 'Microsoft PS Class Driver' -PortName net9100
 
 '==== install'
 Start-Process (Resolve-Path 'dist\Jambatan-Setup.exe') -ArgumentList '/S' -Wait
@@ -26,8 +32,8 @@ Check 'firewall rule for every kind of network' ($rule -and "$($rule.Profile)" -
 Check 'answers' (Wait-Until 20 { (Jambatan status) -match '"is_host": true' })
 Jambatan call host.printers | Set-Content "$out\printers.json"
 $printers = Get-Content "$out\printers.json" -Raw | ConvertFrom-Json
-$printers | ForEach-Object { "  $($_.info.name): shared $($_.shared), $($_.caps.media.Count) papers, $($_.caps.features.Count) settings" }
-Check 'service sees the printer' ($printers.info.name -contains 'Kaunter PS')
+$printers | ForEach-Object { "  $($_.name): shared $($_.shared), $($_.caps.media.Count) papers, $($_.caps.features.Count) settings" }
+Check 'service sees the printer' ($printers.name -contains 'Kaunter PS')
 '==== rights'
 icacls "$env:ProgramData\Jambatan"; icacls "$env:ProgramData\Jambatan\key"; icacls "$env:ProgramData\Jambatan\local-token"
 $acl = (icacls "$env:ProgramData\Jambatan\key") -join ' '
@@ -63,6 +69,7 @@ Send | Out-Null
 Check 'the service comes back and prints the waiting job' (Wait-Until 60 { @(States | Where-Object { $_ -eq 'done' }).Count -eq 2 })
 Ask 'client.jobs'
 $two.Kill()
+Stop-Job $net
 
 '==== window'
 Start-Process $exe
