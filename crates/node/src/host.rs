@@ -689,13 +689,18 @@ impl Inner {
         if !lock(&self.host.busy).insert(printer_id.to_string()) {
             return;
         }
+        let waits = |j: &Job| j.printer_id == printer_id && j.state == JobState::Queued;
         let next = lock(&self.host.jobs)
             .values()
-            .filter(|j| j.printer_id == printer_id && j.state == JobState::Queued)
+            .filter(|j| waits(j))
             .min_by_key(|j| j.created_ms)
             .map(|j| j.id.clone());
         let Some(id) = next else {
             lock(&self.host.busy).remove(printer_id);
+            // One that came since the look found the printer busy.
+            if lock(&self.host.jobs).values().any(waits) {
+                self.kick(printer_id);
+            }
             return;
         };
         let (n, pid) = (self.clone(), printer_id.to_string());

@@ -9,7 +9,7 @@ use jambatan_core::std_feature as f;
 use jambatan_core::*;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 pub const COLOR_PRINTER: &str = "Virtual Colour Printer";
 pub const RECEIPT_PRINTER: &str = "Virtual Receipt Printer";
@@ -29,6 +29,8 @@ pub struct VirtualBackend {
     pub online: Mutex<bool>,
     /// What the list of printers does: 0 works, 1 is empty, 2 fails.
     pub trouble: AtomicU32,
+    /// It promises to tell about changes, as Windows does.
+    pub tells: AtomicBool,
 }
 
 impl VirtualBackend {
@@ -42,6 +44,7 @@ impl VirtualBackend {
             page_delay_ms: AtomicU32::new(0),
             online: Mutex::new(true),
             trouble: AtomicU32::new(0),
+            tells: AtomicBool::new(false),
         }
     }
 }
@@ -62,6 +65,10 @@ fn feature(id: &str, name: &str, group: FeatureGroup, options: &[(&str, &str)], 
 }
 
 impl Backend for VirtualBackend {
+    fn watch(&self, _changed: Box<dyn Fn() + Send>) -> bool {
+        self.tells.load(Ordering::SeqCst)
+    }
+
     fn list(&self) -> Result<Vec<PrinterInfo>> {
         match self.trouble.load(Ordering::SeqCst) {
             1 => return Ok(vec![]),

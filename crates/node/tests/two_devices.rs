@@ -23,12 +23,17 @@ fn node(dir: &Path, name: &str, backend: Option<Arc<dyn Backend>>) -> Node {
 
 impl Rig {
     async fn new() -> Self {
+        Self::with(false).await
+    }
+
+    async fn with(tells: bool) -> Self {
         let _ = tracing_subscriber::fmt()
             .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
             .with_test_writer()
             .try_init();
         let dir = tempfile::tempdir().unwrap();
         let paper = Arc::new(VirtualBackend::new(dir.path().join("paper")));
+        paper.tells.store(tells, Ordering::SeqCst);
         let host = node(dir.path(), "host", Some(paper.clone()));
         let client = node(dir.path(), "client", None);
         until(|| async { host.call("status", Value::Null).await.unwrap()["addrs"][0].is_string() }).await;
@@ -37,7 +42,11 @@ impl Rig {
     }
 
     async fn paired() -> Self {
-        let r = Self::new().await;
+        Self::new().await.pair().await
+    }
+
+    async fn pair(self) -> Self {
+        let r = self;
         let link = r.host.call("host.pair_begin", Value::Null).await.unwrap();
         r.client.call("client.pair", json!({ "target": link["link"] })).await.unwrap();
         r.online().await;
@@ -428,4 +437,26 @@ async fn an_unstable_connection_loses_and_repeats_nothing() {
         .collect();
     names.sort();
     assert_eq!(names, (0..8).map(|i| format!("\"job {i}\"")).collect::<Vec<_>>());
+}
+
+/// The host of real Windows looks by itself only every five minutes, so a job
+/// that is taken in just as another one ends must not wait for that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_comes_as_another_one_ends_is_printed_at_once() {
+    let r = Rig::with(true).await.pair().await;
+    let file = r.pdf("one.pdf", 1, false);
+    for after in 0..40 {
+        // The second one comes a little later each time, and nothing follows
+        // that would set it going.
+        let late = async {
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            r.print(&file, Value::Null).await.unwrap()
+        };
+        let (a, b) = tokio::join!(r.print(&file, Value::Null), late);
+        let start = Instant::now();
+        while [a.as_ref().unwrap(), &b].iter().any(|id| r.client.my_job(id).is_none_or(|j| j.state != JobState::Done)) {
+            assert!(start.elapsed() < Duration::from_secs(10), "a job waits, {after} ms after the first");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
 }
