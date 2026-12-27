@@ -302,6 +302,8 @@ Public relays limit the speed of each connection; n0 does not publish the limit 
 ### 7.5 Reconnect rules
 
 * The client holds one connection with a 3 s keep-alive, a 10 s idle timeout, and per path a 2 s keep-alive and 6 s timeout, so that a dead path is noticed quickly. A separate watcher asks the host every 3 s whether it still answers and waits up to 8 s, or 2 s once the host has announced another address.
+* A printer added to Windows is set to print after spooling. By default Windows starts to send a job while the program still prints it, and Windows Server 2025 now and then does so before the spool file is there: it deletes the job (event 372, error 2) and nobody is asked. Measured in rows of quick jobs: 2 of 1400 lost with the default, none of 1400 with the setting. The error was the same in both cases where it was logged, and no connection reached Jambatan. The price is that a long document starts a little later.
+* A job that comes in the moment another one ends starts at once. The host used to find the printer busy then, and the job waited for the next look at the printers, up to five minutes.
 * A host that has just started answers questions about printers only after it has read them once. A job for a printer that it does not see (unplugged, spooler still starting) stays in the client's outbox and is tried again; it fails only if the printer is there and not shared. So a job for a printer that was removed for good waits until the user cancels it.
 * Reconnect immediately on: OS network-change event, multicast sighting of a paired host, user action, new job. Otherwise back off 1, 2, 4 … 30 s, forever.
 * Android does not let native code watch interfaces reliably; Kotlin's `NetworkCallback` calls iroh's `network_change()`.

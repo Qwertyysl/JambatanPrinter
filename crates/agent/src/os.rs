@@ -32,8 +32,9 @@ async fn powershell(script: &str, env: &[(&str, &str)]) -> Result<String> {
     run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script], env).await
 }
 
-/// Windows starts to send a job while the program still prints it. Now and
-/// then, in a quick row of jobs, it then deletes one without a word.
+/// Windows starts to send a job while the program still prints it. In a quick
+/// row of jobs it now and then does so before the spool file is there, and
+/// deletes the job (event 372, error 2).
 #[cfg(windows)]
 pub async fn spool_first(q: &Queue) -> bool {
     let name = q.os_name.clone();

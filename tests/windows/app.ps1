@@ -191,7 +191,13 @@ if ($q) {
     '==== many prints in a row, after each change'
     wevtutil sl Microsoft-Windows-PrintService/Operational /e:true
     New-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Jambatan' -Name Environment -PropertyType MultiString -Value 'JAMBATAN_LOG=warn,jambatan=info,jambatan_node=debug,jambatan_agent=debug' -Force | Out-Null
+    # As 0.1.1 left it: the service puts it right when it starts.
+    function Queued { (Get-CimInstance Win32_Printer | Where-Object Name -eq $q.os_name).Queued }
+    Check 'Windows prints after spooling' (Queued)
+    rundll32.exe printui.dll,PrintUIEntry /Xs /q /n "$($q.os_name)" attributes -Queued | Out-Null
+    Check 'the setting can be taken away' (Wait-Until 10 { -not (Queued) })
     Restart-Service Jambatan
+    Check 'and comes back for a printer of an older version' (Wait-Until 30 { Queued })
     function Paper { (Get-ChildItem "$out\office\paper").Count }
     $lost = 0
     for ($round = 1; $round -le 12 -and -not $lost; $round++) {

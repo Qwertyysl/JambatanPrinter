@@ -41,55 +41,32 @@ if ($q) {
     for ($i = 0; $i -lt 60 -and (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count -lt 4; $i++) { Start-Sleep 1 }
     Get-PrintJob -PrinterName $q.Name | Format-List Id, DocumentName, JobStatus
 }
+$missing = 0
 if ($q) {
+    # Windows Server 2025 loses about one of 700 jobs when it prints while it
+    # spools: it opens the spool file before there is one (event 372, error 2).
     '==== many short jobs in a row'
+    $queued = (Get-CimInstance Win32_Printer | Where-Object Name -eq $q.Name).Queued
+    "prints after spooling: $queued"
     wevtutil sl Microsoft-Windows-PrintService/Operational /e:true
     wevtutil sl Microsoft-Windows-PrintService/Operational /ms:104857600
-    wevtutil sl Microsoft-Windows-PrintService/Admin /e:true
-    # The same driver without Jambatan and without IPP, to compare with.
-    $raw = Start-Job {
-        $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 9100); $l.Start()
-        while ($true) { $c = $l.AcceptTcpClient(); $m = [IO.MemoryStream]::new(); $c.GetStream().CopyTo($m); $c.Close(); if ($m.Length) { 1 } }
-    }
-    Add-PrinterPort -Name net9100 -PrinterHostAddress 127.0.0.1 -PortNumber 9100
-    Add-Printer -Name 'Not ours' -DriverName $q.DriverName -PortName net9100
-    $sum = @{}; $script:shown = 0
-    function Arrived($name) { if ($name -eq 'Not ours') { @(Receive-Job $raw -Keep).Count } else { (Get-ChildItem "$dir\paper").Count } }
-    function Row($name, $what, $jobs, [switch]$single) {
-        $from = Get-Date; $before = Arrived $name
-        foreach ($i in 1..$jobs) {
-            "Page $i" | Out-Printer -Name $name
-            if ($single) { for ($w = 0; $w -lt 200 -and (Get-PrintJob -PrinterName $name); $w++) { Start-Sleep -Milliseconds 100 } }
-        }
-        for ($i = 0; $i -lt 60 -and (Get-PrintJob -PrinterName $name); $i++) { Start-Sleep 1 }
-        Start-Sleep 5
-        $e = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Operational'; StartTime = $from } -ErrorAction SilentlyContinue)
-        $mine = $e | Where-Object { $_.Message -match [regex]::Escape($name) }
-        $gone = @($mine | Where-Object Id -eq 310)
-        $r = [pscustomobject]@{ jobs = $jobs; printed = @($mine | Where-Object Id -eq 307).Count; deleted = $gone.Count; arrived = (Arrived $name) - $before; seconds = [int]((Get-Date) - $from).TotalSeconds }
-        "$what`: $($r | ConvertTo-Json -Compress)"
-        if (-not $sum[$what]) { $sum[$what] = @() }
-        $sum[$what] += $r
-        foreach ($g in $gone) {
-            if ($script:shown++ -ge 6) { break }
+    $before = (Get-ChildItem "$dir\paper").Count; $from = Get-Date
+    1..500 | ForEach-Object { "Page $_" | Out-Printer -Name $q.Name }
+    for ($i = 0; $i -lt 90 -and (Get-ChildItem "$dir\paper").Count -lt $before + 500; $i++) { Start-Sleep 1 }
+    $came = (Get-ChildItem "$dir\paper").Count - $before
+    "$came of 500 after $([int]((Get-Date) - $from).TotalSeconds) s"
+    $missing = 500 - $came
+    if ($missing) {
+        Get-PrintJob -PrinterName $q.Name | Format-List Id, DocumentName, JobStatus, SubmittedTime
+        $e = 'Operational', 'Admin' | ForEach-Object { Get-WinEvent -FilterHashtable @{ LogName = "Microsoft-Windows-PrintService/$_"; StartTime = $from } -ErrorAction SilentlyContinue } | Sort-Object TimeCreated
+        foreach ($g in ($e | Where-Object Id -eq 310 | Select-Object -First 3)) {
             '-- one that Windows deleted'
             $a = $g.TimeCreated.AddMilliseconds(-450); $b = $g.TimeCreated.AddMilliseconds(250)
-            @($e) + @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Admin'; StartTime = $from } -ErrorAction SilentlyContinue) | Where-Object { $_ -and $_.TimeCreated -ge $a -and $_.TimeCreated -le $b } | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff')) $($_.Id) $($_.Message)" }
+            $e | Where-Object { $_.TimeCreated -ge $a -and $_.TimeCreated -le $b } | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff')) $($_.Id) $($_.Message)" }
             $ta = $a.ToUniversalTime().ToString('HH:mm:ss.fff'); $tb = $b.ToUniversalTime().ToString('HH:mm:ss.fff')
-            Get-Content "$out\loop.err" | Where-Object { $_.Length -gt 23 -and $_ -match 'ipp answer|local connection' -and $_.Substring(11, 12) -ge $ta -and $_.Substring(11, 12) -le $tb } | ForEach-Object { $_.Substring(11, [Math]::Min(170, $_.Length - 11)) }
+            Get-Content "$out\loop.err" | Where-Object { $_.Length -gt 23 -and $_ -notmatch 'ipp request' -and $_.Substring(11, 12) -ge $ta -and $_.Substring(11, 12) -le $tb } | ForEach-Object { $_.Substring(11, [Math]::Min(170, $_.Length - 11)) }
         }
     }
-    function Queued($how) { rundll32.exe printui.dll,PrintUIEntry /Xs /n "$($q.Name)" attributes $how | Out-Null; Start-Sleep 3; (Get-CimInstance Win32_Printer | Where-Object Name -eq $q.Name).Queued }
-    foreach ($block in 1..4) {
-        Row $q.Name 'as Windows makes it' 500
-        Row 'Not ours' 'same driver without Jambatan' 500
-        Queued '+Queued'
-        Row $q.Name 'printing after spooling' 500
-        Queued '-Queued'
-    }
-    Row $q.Name 'one at a time' 300 -single
-    '==== together'
-    foreach ($k in $sum.Keys) { "$k`: " + (('jobs', 'printed', 'deleted', 'arrived' | ForEach-Object { $f = $_; "$f $(($sum[$k] | Measure-Object $f -Sum).Sum)" }) -join ', ') }
 }
 Get-ChildItem "$dir\paper" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { "$($_.FullName) $($_.Length)"; if ($_.Name -eq 'job.json') { Get-Content $_ } }
 Stop-Process $p
@@ -100,3 +77,5 @@ $sheets = (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count
 if (-not $q) { throw 'Windows did not add the printer' }
 if ($noPort) { throw "no port: $($noPort.Name)" }
 if ($sheets -lt 4) { throw "only $sheets of 4 jobs arrived" }
+if (-not $queued) { throw 'Windows prints while it spools' }
+if ($missing) { throw "$missing jobs of a row are missing" }
