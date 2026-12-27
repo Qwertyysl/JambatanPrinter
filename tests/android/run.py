@@ -129,7 +129,9 @@ def share(name):
 
 def main(pc):
     link = pc.ask("host.pair_begin")["link"]
-    adb("install", "-r", APK)
+    shell("rm -f /sdcard/Download/*.pdf; content delete --uri content://media/external/downloads", check=False)
+    adb("uninstall", "app.jambatan", check=False)
+    adb("install", APK)
     adb("install", "-r", PRINTING)
     shell("logcat -c", check=False)
     # Stops the hints that Android shows over a program on its first start.

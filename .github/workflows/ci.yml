@@ -118,6 +118,8 @@ jobs:
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
           sleep 15
           python3 tests/android/run.py out/app-release.apk tests/android/printing/build/outputs/apk/debug/printing-debug.apk target/debug/examples/node out
+          # The one that people install, against a computer with the code of today.
+          python3 tests/android/run.py dist/Jambatan.apk tests/android/printing/build/outputs/apk/debug/printing-debug.apk target/debug/examples/node out/dist
       - uses: actions/upload-artifact@v4
         if: always()
         with:

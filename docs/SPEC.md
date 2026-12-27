@@ -298,7 +298,7 @@ Public relays limit the speed of each connection; n0 does not publish the limit 
 ### 7.5 Reconnect rules
 
 * The client holds one connection with a 3 s keep-alive, a 10 s idle timeout, and per path a 2 s keep-alive and 6 s timeout, so that a dead path is noticed quickly. A separate watcher asks the host every 3 s whether it still answers and waits up to 8 s, or 2 s once the host has announced another address.
-* A host that has just started answers questions about printers only after it has read them once. A job for a printer that it does not see (unplugged, spooler still starting) stays in the client's outbox and is tried again; it fails only if the printer is there and not shared.
+* A host that has just started answers questions about printers only after it has read them once. A job for a printer that it does not see (unplugged, spooler still starting) stays in the client's outbox and is tried again; it fails only if the printer is there and not shared. So a job for a printer that was removed for good waits until the user cancels it.
 * Reconnect immediately on: OS network-change event, multicast sighting of a paired host, user action, new job. Otherwise back off 1, 2, 4 … 30 s, forever.
 * Android does not let native code watch interfaces reliably; Kotlin's `NetworkCallback` calls iroh's `network_change()`.
 * The host never "gives up" either: the engine watches its own endpoint and rebuilds it if it dies.
@@ -376,7 +376,7 @@ If the client changes nothing, no conversion happens and the host's settings are
 * The range comes from `DC_MINEXTENT`/`DC_MAXEXTENT` (Windows) or the PPD's custom range (CUPS) and is sent to the client. The client shows width × height fields in mm, checks the range, and can save named sizes ("Receipt 80 × 200"). Saved sizes appear in Android's normal print dialog.
 * Applying: (1) a driver paper within 1 mm is used directly; (2) otherwise `DMPAPER_USER` with width and length; (3) the result is **verified** by asking the driver for the physical page size; (4) if the driver ignored it, a form is created with `AddFormW` and selected; (5) if it still refuses, the job **fails with a clear message** instead of wasting paper.
 * Version 4 drivers take the size through the PrintTicket (`psk:CustomMediaSize`) instead.
-* Limit: a printer whose driver has no custom range cannot print custom sizes from the host either. Such drivers still report `DC_MINEXTENT`/`DC_MAXEXTENT`, namely the bounds of their named papers **[V: CI, six drivers of Windows]**. When the range is no larger than the named papers, Jambatan asks the driver for one unlisted size and offers the field only if the page really gets it. The older "MS Publisher Imagesetter" driver was seen to print 80 × 200 mm.
+* Limit: a printer whose driver has no custom range cannot print custom sizes from the host either. Such drivers still report `DC_MINEXTENT`/`DC_MAXEXTENT`, namely the bounds of their named papers **[V: CI, six drivers of Windows]**. When the range is no larger than the named papers, Jambatan asks the driver for one unlisted size and offers the field only if the page really gets it. The older "MS Publisher Imagesetter" driver, whose range is larger, was given 80 × 200 mm and wrote a page of 227 × 567 pt, which is that size **[V: CI]**. For the unlisted size, no tested driver has answered yes so far.
 
 ### 9.5 Colour
 
@@ -537,7 +537,7 @@ Wording rule: no IP addresses, keys or ports on normal screens. "Waiting for *Sh
 
 | Metric | Target | Measured in CI |
 |---|---|---|
-| Host idle RAM / CPU | < 40 MB service, < 0.5 % CPU | service 42 MB working set, 10 MB private; tray 31 MB; window 64 MB (Windows Server 2025). CPU not measured |
+| Host idle RAM / CPU | < 40 MB service, < 0.5 % CPU | working set / private: service 37 / 10 MB, tray 31 / 5 MB, window 62 / 274 MB (Windows Server 2025 without a graphics card; why the window reserves that much was not investigated). CPU not measured |
 | App on the phone | none | 46 MB PSS (Android 15 emulator) |
 | Window start | < 1 s | not measured |
 | LAN discovery | < 3 s | 0.4 s to pair on one switch (Linux namespaces) |
