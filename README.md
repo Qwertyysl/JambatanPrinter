@@ -42,7 +42,7 @@ Minimize atau tutup tetingkap: tetingkap itu tamat dan memorinya dibebaskan, tet
 
 Jambatan menyemak [release di GitHub](https://github.com/Qwertyysl/JambatanPrinter/releases) sekali sehari. Kalau ada versi baharu, tekan **Kemas kini**: fail dimuat turun, tandatangannya disahkan, dan Windows atau Android meminta kebenaran anda sebelum memasang. Tetapan, peranti dan printer kekal. Semakan harian boleh dimatikan dalam **Tetapan**.
 
-Versi sebelum 0.1.2 belum ada ciri ini, jadi 0.1.2 perlu dipasang sendiri sekali.
+Versi sebelum 0.1.2 belum ada ciri ini, jadi versi 0.1.2 atau lebih baharu perlu dipasang sendiri sekali.
 
 ## Tetapan cetakan
 

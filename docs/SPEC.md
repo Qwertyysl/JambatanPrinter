@@ -361,8 +361,7 @@ Android: a `MulticastLock` is held while the app or print dialog is active. The 
 | | 10 pages of photos | 60 pages of text |
 |---|---|---|
 | What Windows sends | PDF, 17 MB | PDF, 1.3 MB |
-| Program is done after | 12.5 s | 6.7 s |
-| Host has it after, same machine | 13.9 s | 8.2 s |
+| From the end of the program's printing until the host has it, same machine | 1.4 s | 1.5 s |
 | Our drawing and the driver of the host: Print to PDF / MS Publisher Color / PCL6 | 14.9 / 8.9 / 3.5 s | 12.0 / 3.9 / 6.6 s |
 
 Packing the documents again does not make them smaller (17.2 MB became 18.1 MB), so the transfer has no compression.
