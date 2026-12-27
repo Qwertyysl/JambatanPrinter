@@ -27,10 +27,10 @@ Add-Printer -Name 'Kaunter PS' -DriverName 'Microsoft PS Class Driver' -PortName
 '==== install'
 Start-Process (Resolve-Path 'dist\Jambatan-Setup.exe') -ArgumentList '/S' -Wait
 Check 'service runs' (Wait-Until 20 { (Get-Service Jambatan -ErrorAction SilentlyContinue).Status -eq 'Running' })
-$id = (Jambatan status | ConvertFrom-Json).id
 $rule = Get-NetFirewallRule -DisplayName Jambatan -ErrorAction SilentlyContinue
 Check 'firewall rule for every kind of network' ($rule -and "$($rule.Profile)" -in 'Any', 'Domain, Private, Public')
 Check 'answers' (Wait-Until 20 { (Jambatan status) -match '"is_host": true' })
+$id = (Jambatan status | ConvertFrom-Json).id
 Jambatan call host.printers | Set-Content "$out\printers.json"
 $printers = Get-Content "$out\printers.json" -Raw | ConvertFrom-Json
 $printers | ForEach-Object { "  $($_.name): shared $($_.shared), $($_.caps.media.Count) papers, $($_.caps.features.Count) settings" }

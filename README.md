@@ -44,6 +44,16 @@ Semua pilihan datang daripada pemacu printer di komputer yang berkongsi. Kalau t
 - Cetak antara dua internet yang berbeza melalui pelayan perantara awam projek [iroh](https://docs.iroh.computer/concepts/relays) jika sambungan terus tidak dapat dibuat. Kandungan disulitkan dari hujung ke hujung. Pelayan itu percuma, tiada jaminan sentiasa hidup, dan mengehadkan kelajuan: dalam ujian kami dokumen kecil sampai serta-merta, 1 MB ambil 22 saat, 5 MB lebih kurang 2½ minit. Anda boleh guna pelayan sendiri dalam **Tetapan**.
 - Peranti baru mesti mengimbas kod QR atau dibenarkan di komputer itu.
 
+## Kalau ada masalah
+
+| Yang dipaparkan | Maksudnya |
+|---|---|
+| **Pemacu printer ini tidak menjawab** | Pemacu tersangkut atau ranap. Printer lain tetap boleh digunakan. Jambatan cuba semula sendiri; hidupkan semula komputer atau pasang semula pemacu printer kalau berterusan. |
+| **Tiada rangkaian** | Sebabnya tertulis di bawahnya. |
+| **Tidak dapat dihubungi** | Komputer yang ada printer mati, atau Jambatan di situ belum menunjukkan **Sedia**. |
+
+**Tetapan > Salin laporan masalah** menyalin keadaan rangkaian, nama printer dan log. Tiada dokumen atau kata laluan di dalamnya, dan ia tidak dihantar ke mana-mana sendiri.
+
 ## Bina sendiri
 
 ```bash

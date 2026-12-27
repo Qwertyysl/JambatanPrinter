@@ -54,6 +54,8 @@ One computer (the **host**) has the printer. Phones and other computers (the **c
 
 **Two internets.** Printing between networks that cannot reach each other, and hosts that move between them, were tested with the shared core in Linux network namespaces, through an own relay and through iroh's public relays. The emulator test changes from Wi-Fi to mobile data, but both reach the computer through the same machine.
 
+**First real use (27 December 2026, version 0.1.0, a PC with an Epson L3250):** no printer listed and "No network". Two faults in the design explain it: the list waited for every driver, and the network waited for WMI without a time limit and needed the multicast port. All three are gone in 0.1.1 and covered by tests that break them on purpose (`apps/desktop/tests/broken_drivers.rs`, `crates/node/tests/no_multicast.rs`, WMI frozen in `tests/windows/app.ps1`). Which of them hit that PC is not known until its log is seen.
+
 **Not tested yet:** real printers of any brand, Windows vendor drivers, a real phone (the emulator runs the x86-64 library; the ARM ones have only been built), Windows 10 and 11 desktop editions, networks of two real providers, Wi-Fi that filters multicast.
 
 ---
@@ -456,6 +458,7 @@ Contracts:
 
 * `engine::Backend`: `list()`, `caps(printer)`, `print(printer, document, settings, progress)`, `cancel()`. The platform boundary. Windows, CUPS and a virtual printer (writes PNG pages, used by tests) implement it.
 * `node::Host` / `node::Client`: async API with an event stream; know nothing about any UI.
+* `engine::isolated`: the only way the node talks to a backend on a desktop computer. A printer driver is the maker's code inside our process, so it runs in a child process (`jambatan driver`) with 30 s to answer; if it hangs or crashes, the child is replaced and only that printer shows a problem. Names of printers are listed before any driver is asked.
 * `Node::call(method, json)`: every user interface uses this one interface. The desktop window reaches it over loopback HTTP with a token, whether the engine is a service or in-process; the Android app through JNI.
 
 ## 13. Protocol specification
