@@ -61,7 +61,7 @@ mod tests {
         };
         let s = l.to_link();
         assert_eq!(PairingLink::parse(&s).unwrap(), l);
-        let messy = format!("  {}\n{} ", &s[..40], &s[40..].to_uppercase());
+        let messy = format!("  {}\n{} ", &s[..40], s[40..].to_uppercase());
         assert_eq!(PairingLink::parse(&messy).unwrap(), l);
         assert!(PairingLink::parse("https://example.com").is_err());
         assert!(PairingLink::parse("").is_err());

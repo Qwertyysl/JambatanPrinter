@@ -30,10 +30,30 @@ function New-Pdf($path, $w, $h, $content) {
 New-Pdf "$out\a4.pdf" 595 842 '1 0 0 rg 72 698 72 72 re f 0 0 1 RG 4 w 0 0 m 595 842 l S'
 New-Pdf "$out\receipt.pdf" 226.77 566.93 '0 0 1 rg 20 500 60 40 re f 0 g 20 100 100 100 re f'
 
+# Drivers that ship with Windows, printing into files.
+'==== printer drivers in the driver store'
+Get-WindowsDriver -Online -All | Where-Object ClassName -eq 'Printer' | Format-Table OriginalFileName, Driver
+Get-ChildItem C:\Windows\INF\*pr*.inf | Where-Object { Select-String -Path $_ -Pattern 'Class\s*=\s*Printer' -Quiet } | ForEach-Object Name
+$extra = @{}
+foreach ($d in 'Generic / Text Only', 'Microsoft PS Class Driver', 'Microsoft PCL6 Class Driver', 'Microsoft PWG Raster Class Driver', 'Microsoft Office Finisher Class Driver', 'MS Publisher Color Printer', 'MS Publisher Imagesetter', 'Microsoft OpenXPS Class Driver 2') {
+    try {
+        Add-PrinterDriver -Name $d
+        $port = "$out\$($d -replace '\W','_').prn"
+        Add-PrinterPort -Name $port
+        Add-Printer -Name "T $d" -DriverName $d -PortName $port
+        $extra["T $d"] = $port
+        "added $d"
+    } catch { "not available: $d ($($_.Exception.Message.Trim()))" }
+}
+
 & $tool list
 foreach ($p in Get-Printer) {
     "==== capabilities of $($p.Name)"
-    & $tool caps $p.Name | Tee-Object "$out\caps-$($p.Name -replace '\W','_').json"
+    $json = & $tool caps $p.Name
+    $json | Set-Content "$out\caps-$($p.Name -replace '\W','_').json"
+    $c = $json -join "`n" | ConvertFrom-Json
+    foreach ($f in $c.features) { "$($f.group) / $($f.name) [$($f.id)] = $($f.default): $(($f.options | ForEach-Object name) -join ' | ')" }
+    "$($c.media.Count) papers; custom: $($c.custom_media | ConvertTo-Json -Compress); default: $($c.default_media | ConvertTo-Json -Compress)"
 }
 
 $failed = @()
@@ -50,4 +70,11 @@ Run 'A4 on A4 paper' $pdf "$out\a4.pdf" '{"media":{"w_um":210000,"h_um":297000}}
 Run 'mono' $pdf "$out\a4.pdf" '{"features":{"color":"mono"}}' "$out\r-mono.pdf"
 Run 'receipt with its own size' $pdf "$out\receipt.pdf" '{"media_from_document":true}' "$out\r-receipt.pdf"
 Run 'two copies' $pdf "$out\a4.pdf" '{"copies":2}' "$out\r-copies.pdf"
+foreach ($p in $extra.Keys) {
+    "==== $p"
+    & $tool $p "$out\a4.pdf" '{"features":{"color":"mono"}}'
+    & $tool $p "$out\receipt.pdf" '{"media_from_document":true}'
+    if (Test-Path $extra[$p]) { Get-Item $extra[$p] | Format-Table Name, Length }
+}
+Get-ChildItem $out | Format-Table Name, Length
 if ($failed) { throw "failed: $($failed -join ', ')" }

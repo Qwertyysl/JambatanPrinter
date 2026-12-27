@@ -160,10 +160,13 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
         return Ok(d);
     }
     let name = format!("Jambatan {}x{} mm", w as f64 / 1000.0, h as f64 / 1000.0);
-    add_form(p, &name, w, h);
-    if let Some(m) = p.papers().iter().find(|m| m.name == name) {
+    if let Err(e) = add_form(p, &name, w, h) {
+        tracing::info!("cannot register the paper size: {e:#}");
+    }
+    let listed = p.papers().into_iter().find(|m| m.name == name).and_then(|m| m.id.parse().ok());
+    for id in [listed, Some(DMPAPER_USER as u16)].into_iter().flatten() {
         let mut d = dm.clone();
-        d.set_paper(m.id.parse()?);
+        d.set_paper(id);
         d.set_form_name(&name);
         if let Ok(d) = checked(p, &d)
             && fits(&d)
@@ -171,6 +174,7 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
             return Ok(d);
         }
     }
+    tracing::info!(listed, "the driver did not take the paper");
     bail!(
         "the printer driver refused a paper size of {} × {} mm",
         w as f64 / 1000.0,
@@ -180,11 +184,9 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
 
 /// Registers a paper size with Windows. Needs administrator rights, which the
 /// Jambatan service has.
-fn add_form(p: &Printer, name: &str, w: u32, h: u32) {
+fn add_form(p: &Printer, name: &str, w: u32, h: u32) -> Result<()> {
     let printer = String::from_utf16_lossy(&p.name[..p.name.len() - 1]);
-    let Ok(admin) = Printer::open_as(&printer, Some(PRINTER_ALL_ACCESS)) else {
-        return;
-    };
+    let admin = Printer::open_as(&printer, Some(PRINTER_ALL_ACCESS))?;
     let mut n = wide(name);
     let form = FORM_INFO_1W {
         Flags: FORM_USER,
@@ -192,8 +194,11 @@ fn add_form(p: &Printer, name: &str, w: u32, h: u32) {
         Size: SIZE { cx: w as i32, cy: h as i32 },
         ImageableArea: RECTL { left: 0, top: 0, right: w as i32, bottom: h as i32 },
     };
-    // Fails if it exists already, which is just as good.
-    let _ = unsafe { AddFormW(admin.handle, 1, std::ptr::from_ref(&form).cast()) };
+    let ok = unsafe { AddFormW(admin.handle, 1, std::ptr::from_ref(&form).cast()) }.as_bool();
+    let e = std::io::Error::last_os_error();
+    // 80: it exists already, which is just as good.
+    ensure!(ok || e.raw_os_error() == Some(80), e);
+    Ok(())
 }
 
 struct Paper<'a> {
@@ -215,7 +220,10 @@ struct Paper<'a> {
 
 fn page_media(doc: &Document, i: usize) -> MediaSize {
     let (w, h) = doc.page_size(i);
-    MediaSize { w_um: w.round() as u32, h_um: h.round() as u32, name: None }
+    // PDF sizes are in points; whole tenths of a millimetre read better and
+    // are all that Windows can express.
+    let round = |v: f64| (v / 100.0).round() as u32 * 100;
+    MediaSize { w_um: round(w), h_um: round(h), name: None }
 }
 
 impl Paper<'_> {
@@ -414,6 +422,9 @@ pub fn print(p: &Printer, base: DevMode, req: &PrintRequest<'_>, mut warnings: V
     let doc = Document::open(req.document, req.format)?;
     let pages = parse_pages(&s.pages, doc.page_count())?;
     let mut dm = apply(p, base, s, &mut warnings)?;
+    // Some drivers ignore this wish. Drawing in grey honours it anyway.
+    let mono = s.features.get(f::COLOR).is_some_and(|c| c == f::COLOR_OFF);
+    warnings.retain(|w| w != "color=mono");
 
     let caps = Caps { media: p.papers(), custom_media: p.custom_range(), ..Default::default() };
     let first = if s.media_from_document { Some(page_media(&doc, pages[0])) } else { s.media.clone() };
@@ -451,7 +462,7 @@ pub fn print(p: &Printer, base: DevMode, req: &PrintRequest<'_>, mut warnings: V
         doc: &doc,
         caps,
         dc,
-        mono: dm.get(f::COLOR).is_some_and(|c| c == f::COLOR_OFF),
+        mono: mono || dm.get(f::COLOR).is_some_and(|c| c == f::COLOR_OFF),
         icm: dm.uses_system_color(),
         dm,
         sheets: pages.len(),

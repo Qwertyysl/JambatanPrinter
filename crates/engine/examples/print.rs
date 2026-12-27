@@ -5,6 +5,7 @@ use jambatan_engine::{PrintRequest, system_backend};
 use std::sync::atomic::AtomicBool;
 
 fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt().with_writer(std::io::stderr).init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let b = system_backend(&std::env::temp_dir().join("jambatan-example"), false);
     match &args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
