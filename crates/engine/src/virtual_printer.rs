@@ -14,6 +14,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub const COLOR_PRINTER: &str = "Virtual Colour Printer";
 pub const RECEIPT_PRINTER: &str = "Virtual Receipt Printer";
 
+/// Printers with a broken driver, for a folder with a file `faults` in it.
+/// Only for [`crate::isolated`]: each does to its process what it is named
+/// after.
+pub const HANGING_PRINTER: &str = "Virtual Hanging Printer";
+pub const CRASHING_PRINTER: &str = "Virtual Crashing Printer";
+
 pub struct VirtualBackend {
     dir: PathBuf,
     next: AtomicU32,
@@ -27,9 +33,12 @@ pub struct VirtualBackend {
 
 impl VirtualBackend {
     pub fn new(dir: PathBuf) -> Self {
+        // Goes on after the jobs that are there already.
+        let jobs = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        let last = jobs.filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok()).max().unwrap_or(0);
         Self {
             dir,
-            next: AtomicU32::new(1),
+            next: AtomicU32::new(last + 1),
             page_delay_ms: AtomicU32::new(0),
             online: Mutex::new(true),
             trouble: AtomicU32::new(0),
@@ -60,8 +69,10 @@ impl Backend for VirtualBackend {
             _ => {}
         }
         let state = if *self.online.lock().unwrap() { PrinterState::Ready } else { PrinterState::Offline };
-        Ok([COLOR_PRINTER, RECEIPT_PRINTER]
+        let faults: &[&str] = if self.dir.join("faults").exists() { &[HANGING_PRINTER, CRASHING_PRINTER] } else { &[] };
+        Ok(faults
             .iter()
+            .chain(&[COLOR_PRINTER, RECEIPT_PRINTER])
             .enumerate()
             .map(|(i, name)| PrinterInfo {
                 id: crate::printer_id(name),
@@ -69,14 +80,23 @@ impl Backend for VirtualBackend {
                 model: "Jambatan Virtual".into(),
                 port: self.dir.display().to_string(),
                 connection: "virtual".into(),
-                is_default: i == 0,
+                is_default: i == faults.len(),
                 state,
                 ..Default::default()
             })
             .collect())
     }
 
+    fn user_defaults(&self, printer: &str) -> Result<Option<Vec<u8>>> {
+        self.caps(printer).map(|_| None)
+    }
+
     fn caps(&self, printer: &str) -> Result<Caps> {
+        match printer {
+            HANGING_PRINTER => std::thread::sleep(std::time::Duration::from_secs(3600)),
+            CRASHING_PRINTER => std::process::abort(),
+            _ => {}
+        }
         if printer == RECEIPT_PRINTER {
             return Ok(Caps {
                 features: vec![feature(

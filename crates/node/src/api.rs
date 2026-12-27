@@ -107,6 +107,7 @@ impl Node {
         }
         Ok(match method {
             "status" => status(n),
+            "problems" => json!({ "text": problems(n) }),
             "events.poll" => {
                 let a: Poll = args(p)?;
                 let mut rev = self.revision();
@@ -157,7 +158,7 @@ impl Node {
                 Value::Null
             }
             "host.pair_begin" => {
-                let l = n.pair_begin();
+                let l = n.pair_begin().await?;
                 json!({ "link": l.to_link(), "name": l.name, "minutes": 10 })
             }
             "host.pair_end" => {
@@ -296,6 +297,7 @@ impl Node {
 
 fn status(n: &Inner) -> Value {
     let (relay, addrs) = n.reachable_at();
+    let (listed, no_printers) = n.list_state();
     json!({
         "id": n.id(),
         "name": n.cfg.read(|c| c.device_name.clone()),
@@ -305,8 +307,25 @@ fn status(n: &Inner) -> Value {
         "relay": relay,
         "addrs": addrs,
         "error": crate::lock(&n.net_error).clone(),
+        "multicast_error": crate::lock(&n.multicast_error).clone(),
+        "printers_read": listed,
+        "printers_error": no_printers,
         "pending": n.pending().len(),
     })
+}
+
+/// What someone needs to know to help. Goes nowhere by itself.
+fn problems(n: &Inner) -> String {
+    let mut text = format!("{:#}\n", status(n));
+    for p in n.hosted() {
+        let i = &p.info;
+        text += &format!(
+            "{} | {} | {} | {:?} | {} papers, {} settings | {}\n",
+            i.name, i.model, i.connection, i.state, p.caps.media.len(), p.caps.features.len(), p.problem
+        );
+    }
+    let log = std::fs::read(n.dir.join("jambatan.log")).unwrap_or_default();
+    text + &String::from_utf8_lossy(&log[log.len().saturating_sub(16 << 10)..])
 }
 
 fn printer(n: &Inner, id: &str) -> Result<(Arc<dyn jambatan_engine::Backend>, String)> {

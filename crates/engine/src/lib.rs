@@ -1,6 +1,7 @@
 //! Turns documents into paper: reads documents, asks the driver what it can
 //! do, applies settings and prints.
 
+pub mod isolated;
 pub mod layout;
 pub mod pwg;
 pub mod render;
@@ -17,12 +18,14 @@ pub mod windows;
 
 use anyhow::Result;
 use jambatan_core::{Caps, DocFormat, PrinterInfo, Settings};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The boundary between Jambatan and an operating system's print system.
 ///
-/// Calls may block for seconds; never call them from an async task directly.
+/// Calls may block for seconds, or end the process if a driver crashes. See
+/// [`isolated`]. Calls block; never call them from an async task directly.
 /// Printers are addressed by their system name.
 pub trait Backend: Send + Sync {
     fn list(&self) -> Result<Vec<PrinterInfo>>;
@@ -88,7 +91,7 @@ impl std::fmt::Display for Cancelled {
 }
 impl std::error::Error for Cancelled {}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PrintOutcome {
     /// Number of the job in the system's own queue, to follow it there.
     pub spool_id: Option<u32>,
@@ -96,7 +99,7 @@ pub struct PrintOutcome {
     pub warnings: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SpoolState {
     /// Still in the queue. The text says what it waits for, if anything.
     Active(String),

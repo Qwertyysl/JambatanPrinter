@@ -24,9 +24,22 @@ $net = Start-Job -ArgumentList "$out\real.ps" {
 Add-PrinterPort -Name net9100 -PrinterHostAddress 127.0.0.1 -PortNumber 9100
 Add-Printer -Name 'Kaunter PS' -DriverName 'Microsoft PS Class Driver' -PortName net9100
 
+# Stands for a computer where WMI does not answer: a program that asks it
+# waits for ever.
+Add-Type -Namespace W -Name Nt -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);'
+$wmi = (sc.exe queryex Winmgmt | Select-String 'PID\s*:\s*(\d+)').Matches[0].Groups[1].Value
+[Diagnostics.Process]::EnterDebugMode()
+$wmi = Get-Process -Id $wmi
+"WMI runs in $($wmi.Id), suspended: $([W.Nt]::NtSuspendProcess($wmi.Handle))"
+
 '==== install'
 Start-Process (Resolve-Path 'dist\Jambatan-Setup.exe') -ArgumentList '/S' -Wait
 Check 'service runs' (Wait-Until 20 { (Get-Service Jambatan -ErrorAction SilentlyContinue).Status -eq 'Running' })
+Check 'on the network while WMI hangs' (Wait-Until 30 { (Jambatan status) -match '"online": true' })
+Check 'printers are read while WMI hangs' (Wait-Until 30 { (Jambatan call host.printers) -match 'Kaunter PS' })
+Jambatan status
+"WMI goes on: $([W.Nt]::NtResumeProcess($wmi.Handle))"
+$id = (Jambatan status | ConvertFrom-Json).id
 $rule = Get-NetFirewallRule -DisplayName Jambatan -ErrorAction SilentlyContinue
 Check 'firewall rule for every kind of network' ($rule -and "$($rule.Profile)" -in 'Any', 'Domain, Private, Public')
 Check 'answers' (Wait-Until 20 { (Jambatan status) -match '"is_host": true' })
@@ -74,6 +87,8 @@ Stop-Job $net
 '==== window'
 Start-Process $exe
 Start-Sleep 12
+Check 'the window belongs to the same computer' ((Jambatan status | ConvertFrom-Json).id -eq $id)
+Check 'the problem report tells about the printers' ((Jambatan call problems) -match 'Kaunter PS')
 Check 'window is open' ([bool](Get-Process jambatan -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'Jambatan'))
 Get-Process jambatan -ErrorAction SilentlyContinue | Format-Table Id, SessionId, MainWindowTitle, @{ n = 'MB'; e = { [int]($_.WorkingSet64 / 1MB) } }, @{ n = 'private MB'; e = { [int]($_.PrivateMemorySize64 / 1MB) } }, CPU
 try {

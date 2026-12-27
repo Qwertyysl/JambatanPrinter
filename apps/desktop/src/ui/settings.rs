@@ -104,6 +104,22 @@ pub fn show(ui: &mut Ui, link: &Link, snap: &Snap, state: &mut State) {
         }
     }
     ui.add_space(12.0);
+    if ui
+        .button(t("Salin laporan masalah", "Copy problem report"))
+        .on_hover_text(t(
+            "Keadaan rangkaian, nama printer dan log. Tiada dokumen atau kata laluan.",
+            "The state of the network, printer names and the log. No documents or passwords.",
+        ))
+        .clicked()
+    {
+        let ctx = ui.ctx().clone();
+        link.work("problems", move |l, a| {
+            let r = a.call("problems", json!(null))?;
+            ctx.copy_text(r["text"].as_str().unwrap_or_default().to_string());
+            l.note(true, t("Laporan disalin. Tampal dalam mesej.", "Report copied. Paste it into a message."));
+            Ok(())
+        });
+    }
     ui.label(RichText::new(format!("Jambatan {}", snap.status["version"].as_str().unwrap_or_default())).weak().small());
 }
 

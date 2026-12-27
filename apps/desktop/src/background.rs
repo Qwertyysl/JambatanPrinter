@@ -5,8 +5,9 @@
 use crate::api::{Api, user_dir};
 use crate::server;
 use anyhow::{Context, Result};
-use jambatan_node::Hosted;
-use serde_json::{Value, json};
+#[cfg(windows)]
+use {jambatan_engine::Backend, jambatan_node::Hosted};
+use serde_json::json;
 use std::time::Duration;
 
 /// Makes sure that the running part runs, and returns the way to it.
@@ -48,6 +49,8 @@ pub fn run() -> Result<()> {
     std::thread::spawn(server_when_needed);
     std::thread::spawn(look_after);
     #[cfg(windows)]
+    std::thread::spawn(hand_over_settings);
+    #[cfg(windows)]
     tray::run()?;
     #[cfg(not(windows))]
     loop {
@@ -57,12 +60,22 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-/// Serves from here while nobody else does. The service may be installed or
-/// removed at any time.
+/// Serves from here if there is no Windows service that does. The two have
+/// different keys, so a device that was let in by one is a stranger to the
+/// other: the service always goes first, also while it starts.
 fn server_when_needed() {
+    let mut missing = 0;
     loop {
-        if Api::find().is_none() {
-            let r = server::runtime().map_err(Into::into).and_then(|r| r.block_on(server::serve(user_dir(), false, std::future::pending())));
+        missing = if service_at_work() { 0 } else { missing + 1 };
+        // Windows starts a service that crashed again within 30 seconds.
+        let absent = missing > if service_installed() { 9 } else { 0 };
+        if absent && Api::find().is_none() {
+            let until_service = async {
+                while !service_at_work() {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+            };
+            let r = server::block_on(server::serve(user_dir(), false, until_service));
             if let Err(e) = r {
                 tracing::warn!("{e:#}");
             }
@@ -71,8 +84,37 @@ fn server_when_needed() {
     }
 }
 
-/// Opens the window when a new device asks to be let in, and hands this
-/// person's printer settings to the service.
+#[cfg(windows)]
+fn service_state() -> Option<windows_service::service::ServiceState> {
+    use windows_service::service::ServiceAccess;
+    use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
+    let all = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT).ok()?;
+    let ours = all.open_service(crate::service::NAME, ServiceAccess::QUERY_STATUS).ok()?;
+    Some(ours.query_status().ok()?.current_state)
+}
+
+#[cfg(windows)]
+fn service_installed() -> bool {
+    service_state().is_some()
+}
+
+#[cfg(windows)]
+fn service_at_work() -> bool {
+    use windows_service::service::ServiceState::*;
+    matches!(service_state(), Some(StartPending | Running))
+}
+
+#[cfg(not(windows))]
+fn service_installed() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn service_at_work() -> bool {
+    false
+}
+
+/// Opens the window when a new device asks to be let in.
 fn look_after() {
     let mut seen: Vec<String> = vec![];
     let mut rev = 0;
@@ -86,9 +128,6 @@ fn look_after() {
                 let _ = start_program("window", Some("share"));
             }
             seen = pending.into_iter().map(|p| p.id).collect();
-            if api.service {
-                hand_over_settings(&api);
-            }
             std::thread::sleep(Duration::from_millis(500));
         }
     }
@@ -97,17 +136,28 @@ fn look_after() {
 /// Windows keeps printer settings per person. The service prints with those
 /// of whoever uses this computer, so that the paper looks the same as when
 /// they print from here.
-fn hand_over_settings(api: &Api) {
+#[cfg(windows)]
+fn hand_over_settings() {
     use base64::Engine;
-    let own = jambatan_engine::system_backend(&user_dir().join("driver"), false);
-    for p in api.get::<Vec<Hosted>>("host.printers").unwrap_or_default() {
-        if let Ok(Some(d)) = own.user_defaults(&p.info.name) {
-            let data = base64::prelude::BASE64_STANDARD.encode(d);
-            let r: Result<Value> = api.call("host.defaults_set", json!({ "printer_id": p.info.id, "data": data }));
-            if let Err(e) = r {
-                tracing::info!("settings of {} not handed over: {e:#}", p.info.name);
+    let own = server::drivers(&user_dir(), false);
+    let mut bad: Vec<String> = vec![];
+    loop {
+        let api = Api::find().filter(|a| a.service);
+        for p in api.iter().flat_map(|a| a.get::<Vec<Hosted>>("host.printers").unwrap_or_default()) {
+            if !p.shareable || bad.contains(&p.info.name) {
+                continue;
+            }
+            let given = own.user_defaults(&p.info.name).and_then(|d| {
+                let (Some(d), Some(api)) = (d, &api) else { return Ok(json!(null)) };
+                let data = base64::prelude::BASE64_STANDARD.encode(d);
+                api.call("host.defaults_set", json!({ "printer_id": p.info.id, "data": data }))
+            });
+            if let Err(e) = given {
+                tracing::warn!("settings of {} not handed over: {e:#}", p.info.name);
+                bad.push(p.info.name);
             }
         }
+        std::thread::sleep(Duration::from_secs(20));
     }
 }
 

@@ -10,7 +10,7 @@ use windows_service::service::*;
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::{define_windows_service, service_dispatcher};
 
-const NAME: &str = "Jambatan";
+pub const NAME: &str = "Jambatan";
 
 define_windows_service!(entry, main);
 
@@ -50,7 +50,7 @@ fn serve(dir: &Path) -> Result<()> {
     };
     report(ServiceState::Running, 0)?;
     lock_down(dir);
-    let result = server::runtime()?.block_on(server::serve(dir.into(), true, async {
+    let result = server::block_on(server::serve(dir.into(), true, async {
         let _ = stopped.await;
     }));
     // Another exit code than 0 makes Windows start it again.

@@ -105,7 +105,7 @@
     <string name="link_approval">Waiting: press Allow on the computer</string>
     <string name="link_denied">The computer refused</string>
     <string name="link_removed">The computer removed this phone</string>
-    <string name="link_offline">Not reachable. Jobs are sent when it returns.</string>
+    <string name="link_offline">Not reachable. Check that the computer is on and that Jambatan there says “Ready”. Jobs are sent when it returns.</string>
     <string name="phone_name">Name of this phone</string>
     <string name="other_networks">Printing from other networks</string>
     <string name="net_public">On, through iroh\'s public relays</string>

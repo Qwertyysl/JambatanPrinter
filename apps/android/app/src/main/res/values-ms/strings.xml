@@ -104,7 +104,7 @@
     <string name="link_approval">Menunggu: tekan Benarkan di komputer</string>
     <string name="link_denied">Komputer itu menolak</string>
     <string name="link_removed">Komputer itu telah membuang telefon ini</string>
-    <string name="link_offline">Tidak dapat dihubungi. Kerja dihantar apabila ia kembali.</string>
+    <string name="link_offline">Tidak dapat dihubungi. Semak sama ada komputer itu hidup dan Jambatan di situ menunjukkan “Sedia”. Kerja dihantar apabila ia kembali.</string>
     <string name="phone_name">Nama telefon ini</string>
     <string name="other_networks">Cetak dari rangkaian lain</string>
     <string name="net_public">Hidup, melalui pelayan perantara awam iroh</string>

@@ -55,6 +55,8 @@ pub(crate) struct Inner {
     pub client: ClientState,
     pub net: watch::Sender<Option<Endpoint>>,
     pub net_error: Mutex<String>,
+    /// Why computers nearby are not found by themselves.
+    pub multicast_error: Mutex<String>,
     /// Rebuild the connection to the network.
     pub net_restart: Notify,
     /// Goes up whenever something a person could see has changed.
@@ -162,6 +164,7 @@ impl Node {
             dir: o.dir,
             net: watch::Sender::new(None),
             net_error: Mutex::default(),
+            multicast_error: Mutex::default(),
             net_restart: Notify::new(),
             rev: watch::Sender::new(1),
         });

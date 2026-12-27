@@ -86,7 +86,10 @@ fn way(h: &HostStatus) -> (Color32, String) {
         (Way::Approval, _) => (style::WARN, t("Tunggu: tekan “Benarkan” di komputer itu", "Waiting: press “Allow” on that computer")),
         (Way::Denied, _) => (style::BAD, t("Komputer itu menolak", "That computer refused")),
         (Way::Removed, _) => (style::BAD, t("Komputer itu telah membuang peranti ini", "That computer removed this device")),
-        (Way::Offline, _) => (Color32::GRAY, t("Tidak dapat dihubungi. Kerja akan dihantar apabila ia kembali.", "Not reachable. Jobs are sent when it returns.")),
+        (Way::Offline, _) => (Color32::GRAY, t(
+            "Tidak dapat dihubungi. Semak sama ada komputer itu hidup dan Jambatan di situ menunjukkan “Sedia”. Kerja dihantar apabila ia kembali.",
+            "Not reachable. Check that the computer is on and that Jambatan there says “Ready”. Jobs are sent when it returns.",
+        )),
     };
     (c, s.into())
 }

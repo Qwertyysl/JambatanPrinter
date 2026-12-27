@@ -40,7 +40,12 @@ pub struct HostState {
     /// The printers were read at least once. After a start this takes a while,
     /// above all while the computer itself is starting.
     listed: watch::Sender<bool>,
+    /// Why there is no list, if there is none.
+    list_problem: Mutex<String>,
     checked: Mutex<HashMap<String, (Instant, Option<blake3::Hash>)>>,
+    /// Printers whose driver is being asked right now.
+    checking: Mutex<HashSet<String>>,
+    problems: Mutex<HashMap<String, Problem>>,
     jobs: Mutex<BTreeMap<String, Job>>,
     cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Printers that are being fed right now.
@@ -54,6 +59,13 @@ pub struct HostState {
     events: broadcast::Sender<(Option<String>, Event)>,
     refresh: Notify,
     history_file: PathBuf,
+}
+
+/// A driver that gave no answer.
+struct Problem {
+    text: String,
+    until: Instant,
+    pause: Duration,
 }
 
 /// A newer upload of the same job stops the older one, whose connection is
@@ -72,6 +84,9 @@ pub struct Hosted {
     pub info: PrinterInfo,
     pub shared: bool,
     pub shareable: bool,
+    /// What its driver did instead of answering.
+    #[serde(default)]
+    pub problem: String,
     pub caps: Caps,
 }
 
@@ -95,7 +110,10 @@ impl HostState {
         Self {
             printers: Mutex::default(),
             listed: watch::Sender::new(false),
+            list_problem: Mutex::default(),
             checked: Mutex::default(),
+            checking: Mutex::default(),
+            problems: Mutex::default(),
             jobs: Mutex::new(jobs),
             cancel: Mutex::default(),
             busy: Mutex::default(),
@@ -130,10 +148,20 @@ fn shareable(p: &PrinterInfo) -> bool {
 }
 
 async fn watch_printers(n: Arc<Inner>) {
+    // A few drivers at a time.
+    let turns = Arc::new(tokio::sync::Semaphore::new(3));
     loop {
-        if let Err(e) = refresh_printers(&n).await {
-            // Keep the last list: the spooler may be restarting.
-            tracing::warn!("cannot read the printers: {e:#}");
+        let problem = match list_printers(&n, &turns).await {
+            Ok(()) => String::new(),
+            Err(e) => {
+                // Keep the last list: the spooler may be restarting.
+                tracing::warn!("cannot read the printers: {e:#}");
+                format!("{e:#}")
+            }
+        };
+        let old = std::mem::replace(&mut *lock(&n.host.list_problem), problem.clone());
+        if old != problem {
+            n.touch();
         }
         kick_all(&n);
         tokio::select! {
@@ -143,51 +171,87 @@ async fn watch_printers(n: Arc<Inner>) {
     }
 }
 
-async fn refresh_printers(n: &Arc<Inner>) -> Result<()> {
-    let n2 = n.clone();
-    let fresh = blocking(move || {
-        let n = n2;
-        let backend = n.backend.as_ref().context("no printing system")?;
-        let old = lock(&n.host.printers).clone();
-        let presets = n.presets.get();
-        let mut out = Vec::new();
-        for info in backend.list()? {
-            let print = backend.user_defaults(&info.name).ok().flatten().map(|d| blake3::hash(&d));
-            let known = old.iter().find(|p| p.info.id == info.id);
-            let age = lock(&n.host.checked).get(&info.id).copied();
-            // The driver is asked again when the owner changed its settings,
-            // and now and then in case it was updated.
-            let limit = Duration::from_secs(if print.is_some() { 600 } else { 30 });
-            let current = age.is_some_and(|(at, p)| at.elapsed() < limit && p == print);
-            let mut caps = match known {
-                Some(k) if current || !shareable(&info) => k.caps.clone(),
-                _ if !shareable(&info) => Caps::default(),
-                k => match backend.caps(&info.name) {
-                    Ok(c) => {
-                        lock(&n.host.checked).insert(info.id.clone(), (Instant::now(), print));
-                        c
-                    }
-                    Err(e) => {
-                        tracing::warn!(printer = info.name, "cannot read what it can do: {e:#}");
-                        k.map(|k| k.caps.clone()).unwrap_or_default()
-                    }
-                },
-            };
-            caps.presets = presets.iter().filter(|p| p.printer_id == info.id).map(|p| p.preset.clone()).collect();
-            out.push(SharedPrinter { info, caps });
-        }
-        Ok(out)
-    })
-    .await?;
+/// Puts the names on the list at once. What each printer can do follows when
+/// its driver has answered, so that one bad driver does not hide the others.
+async fn list_printers(n: &Arc<Inner>, turns: &Arc<tokio::sync::Semaphore>) -> Result<()> {
+    let backend = n.backend.clone().context("no printing system")?;
+    let infos = blocking(move || backend.list()).await?;
+    let presets = n.presets.get();
     let changed = {
         let mut now = lock(&n.host.printers);
+        let fresh: Vec<SharedPrinter> = infos
+            .iter()
+            .map(|info| {
+                let mut caps = now.iter().find(|p| p.info.id == info.id).map(|p| p.caps.clone()).unwrap_or_default();
+                caps.presets = presets.iter().filter(|p| p.printer_id == info.id).map(|p| p.preset.clone()).collect();
+                SharedPrinter { info: info.clone(), caps }
+            })
+            .collect();
         let changed = *now != fresh;
         *now = fresh;
         changed
     };
-    n.host.listed.send_replace(true);
     if changed {
         printers_changed(n);
+    }
+    for info in infos.into_iter().filter(shareable) {
+        let wait = lock(&n.host.problems).get(&info.id).is_some_and(|p| Instant::now() < p.until);
+        if wait || !lock(&n.host.checking).insert(info.id.clone()) {
+            continue;
+        }
+        let (n, turns) = (n.clone(), turns.clone());
+        tokio::spawn(async move {
+            let _turn = turns.acquire_owned().await;
+            if let Err(e) = check_printer(&n, &info).await {
+                tracing::warn!(printer = info.name, "cannot read what it can do: {e:#}");
+                let mut all = lock(&n.host.problems);
+                let pause = all.get(&info.id).map_or(Duration::from_secs(15), |p| (p.pause * 2).min(Duration::from_secs(600)));
+                all.insert(info.id.clone(), Problem { text: format!("{e:#}"), until: Instant::now() + pause, pause });
+                drop(all);
+                n.touch();
+            }
+            let done = {
+                let mut c = lock(&n.host.checking);
+                c.remove(&info.id);
+                c.is_empty()
+            };
+            if done {
+                n.host.listed.send_replace(true);
+            }
+        });
+    }
+    if lock(&n.host.checking).is_empty() {
+        n.host.listed.send_replace(true);
+    }
+    Ok(())
+}
+
+async fn check_printer(n: &Arc<Inner>, info: &PrinterInfo) -> Result<()> {
+    let (backend, name) = (n.backend.clone().context("no printing system")?, info.name.clone());
+    let (b, p) = (backend.clone(), name.clone());
+    let print = blocking(move || b.user_defaults(&p)).await?.map(|d| blake3::hash(&d));
+    // The driver is asked again when the owner changed its settings, and now
+    // and then in case it was updated.
+    let limit = Duration::from_secs(if print.is_some() { 600 } else { 30 });
+    let age = lock(&n.host.checked).get(&info.id).copied();
+    if !age.is_some_and(|(at, p)| at.elapsed() < limit && p == print) {
+        let mut caps = blocking(move || backend.caps(&name)).await?;
+        lock(&n.host.checked).insert(info.id.clone(), (Instant::now(), print));
+        let changed = {
+            let mut all = lock(&n.host.printers);
+            all.iter_mut().find(|p| p.info.id == info.id).is_some_and(|p| {
+                caps.presets = std::mem::take(&mut p.caps.presets);
+                let changed = p.caps != caps;
+                p.caps = caps;
+                changed
+            })
+        };
+        if changed {
+            printers_changed(n);
+        }
+    }
+    if lock(&n.host.problems).remove(&info.id).is_some() {
+        n.touch();
     }
     Ok(())
 }
@@ -200,6 +264,7 @@ fn printers_changed(n: &Inner) {
 impl Inner {
     pub fn hosted(&self) -> Vec<Hosted> {
         let shared = self.cfg.read(|c| c.shared.clone());
+        let problems: HashMap<_, _> = lock(&self.host.problems).iter().map(|(id, p)| (id.clone(), p.text.clone())).collect();
         lock(&self.host.printers)
             .iter()
             .map(|p| {
@@ -207,6 +272,7 @@ impl Inner {
                 Hosted {
                     shared: shareable && shared.get(&p.info.id).copied().unwrap_or(true),
                     shareable,
+                    problem: problems.get(&p.info.id).cloned().unwrap_or_default(),
                     info: p.info.clone(),
                     caps: p.caps.clone(),
                 }
@@ -226,8 +292,14 @@ impl Inner {
             .collect()
     }
 
+    /// Whether the printers were read, and what went wrong if they were not.
+    pub fn list_state(&self) -> (bool, String) {
+        (*self.host.listed.borrow(), lock(&self.host.list_problem).clone())
+    }
+
     pub fn refresh_printers(&self) {
         lock(&self.host.checked).clear();
+        lock(&self.host.problems).values_mut().for_each(|p| p.until = Instant::now());
         self.host.refresh.notify_one();
     }
 
@@ -242,11 +314,16 @@ impl Inner {
     // ------------------------------------------------------------- pairing
 
     /// Starts accepting one device that has seen the returned link.
-    pub fn pair_begin(&self) -> PairingLink {
+    pub async fn pair_begin(&self) -> Result<PairingLink> {
+        // A link without addresses would lead nowhere.
+        let mut net = self.net.subscribe();
+        if !matches!(tokio::time::timeout(Duration::from_secs(20), net.wait_for(|e| e.is_some())).await, Ok(Ok(_))) {
+            bail!("this computer has no network yet: {}", lock(&self.net_error));
+        }
         let secret: String = random_bytes::<16>().iter().map(|b| format!("{b:02x}")).collect();
         *lock(&self.host.pairing) = Some((secret.clone(), Instant::now() + PAIRING_TIME));
         let (relay, addrs) = self.reachable_at();
-        PairingLink { host_id: self.id(), secret, name: self.cfg.read(|c| c.device_name.clone()), relay, addrs }
+        Ok(PairingLink { host_id: self.id(), secret, name: self.cfg.read(|c| c.device_name.clone()), relay, addrs })
     }
 
     pub fn pair_end(&self) {

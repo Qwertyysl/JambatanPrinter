@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use jambatan_agent::{Agent, PORT};
+use jambatan_engine::isolated::Isolated;
 use jambatan_node::{Node, Options};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,21 +30,41 @@ fn computer_name() -> String {
     name.or_else(|| std::fs::read_to_string("/etc/hostname").ok()).map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| "PC".into())
 }
 
+/// Asks printer drivers in a process of their own, see [`Isolated`].
+pub fn drivers(dir: &Path, as_service: bool) -> Isolated {
+    let dir = dir.join("driver");
+    Isolated::new(move || {
+        let program = std::env::current_exe().unwrap_or_else(|_| "jambatan".into());
+        let mut c = std::process::Command::new(program);
+        c.arg("driver").arg(&dir).arg(if as_service { "service" } else { "user" });
+        c
+    })
+}
+
+/// That process.
+pub fn answer_for_drivers(dir: &Path, as_service: bool) {
+    // The output goes to the log of the program that asks.
+    let _ = tracing_subscriber::fmt().with_env_filter(filter()).with_ansi(false).without_time().try_init();
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Diagnostics::Debug::*;
+        // No message box when a driver crashes.
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    }
+    #[cfg(debug_assertions)]
+    if let Some(d) = std::env::var_os("JAMBATAN_VIRTUAL") {
+        return jambatan_engine::isolated::serve(&jambatan_engine::virtual_printer::VirtualBackend::new(d.into()));
+    }
+    jambatan_engine::isolated::serve(&*jambatan_engine::system_backend(dir, as_service));
+}
+
 /// Runs until `stop` is done, then closes connections properly so that other
 /// devices notice at once.
 pub async fn serve(dir: PathBuf, as_service: bool, stop: impl Future<Output = ()>) -> Result<()> {
     std::fs::create_dir_all(&dir)?;
-    #[cfg(debug_assertions)]
-    let pretend = std::env::var_os("JAMBATAN_VIRTUAL").map(PathBuf::from);
-    #[cfg(not(debug_assertions))]
-    let pretend: Option<PathBuf> = None;
-    let backend: Arc<dyn jambatan_engine::Backend> = match pretend {
-        Some(d) => Arc::new(jambatan_engine::virtual_printer::VirtualBackend::new(d)),
-        None => jambatan_engine::system_backend(&dir.join("driver"), as_service).into(),
-    };
     let node = Node::start(Options {
         dir: dir.clone(),
-        backend: Some(backend),
+        backend: Some(Arc::new(drivers(&dir, as_service))),
         device_name: computer_name(),
         port: jambatan_core::proto::DEFAULT_PORT,
         force_offline: false,
@@ -110,8 +131,12 @@ fn keep_awake(node: &Node) {
     }
 }
 
-pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()
+pub fn block_on<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    let result = runtime.block_on(work);
+    // Does not wait for a driver that hangs.
+    runtime.shutdown_background();
+    result
 }
 
 pub fn run_in_console() -> Result<()> {
@@ -129,5 +154,5 @@ pub fn run_in_console() -> Result<()> {
         #[cfg(not(unix))]
         let _ = tokio::signal::ctrl_c().await;
     };
-    runtime()?.block_on(serve(crate::api::user_dir(), false, stop))
+    block_on(serve(crate::api::user_dir(), false, stop))
 }

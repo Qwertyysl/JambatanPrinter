@@ -15,7 +15,10 @@ use std::time::{Duration, Instant, SystemTime};
 /// Name of the multicast service. Fits the 15 characters that DNS-SD allows.
 const SERVICE: &str = "jambatan";
 
-async fn bind(n: &Inner, port: u16) -> Result<(Endpoint, MdnsAddressLookup)> {
+/// Starting takes a moment. Longer than this means that something hangs.
+const BIND: Duration = Duration::from_secs(20);
+
+async fn bind(n: &Inner, port: u16) -> Result<Endpoint> {
     let cfg = n.cfg.get();
     let internet = if n.force_offline { Internet::Off } else { cfg.internet };
     let builder = match internet {
@@ -45,7 +48,12 @@ async fn bind(n: &Inner, port: u16) -> Result<(Endpoint, MdnsAddressLookup)> {
     if port != 0 {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
     }
-    let ep = builder.bind().await?;
+    tokio::time::timeout(BIND, builder.bind()).await.context("the network of this computer does not answer")?.map_err(Into::into)
+}
+
+/// Finds computers nearby. Two parts, because the one inside the endpoint
+/// does not report a host while the endpoint itself is looking for it.
+fn multicast(n: &Inner, ep: &Endpoint) -> Result<MdnsAddressLookup> {
     let mdns = |advertise| {
         MdnsAddressLookup::builder()
             .advertise(advertise)
@@ -55,11 +63,9 @@ async fn bind(n: &Inner, port: u16) -> Result<(Endpoint, MdnsAddressLookup)> {
             .map_err(|e| anyhow::anyhow!("multicast is not available: {e}"))
     };
     // Only computers that share printers announce themselves.
-    ep.address_lookup()?.add(mdns(n.is_host())?);
-    // The one inside the endpoint does not report a host while the endpoint
-    // itself is looking for it. This one always does.
-    let watcher = mdns(false)?;
-    Ok((ep, watcher))
+    let (inside, watcher) = (mdns(n.is_host())?, mdns(false)?);
+    ep.address_lookup()?.add(inside);
+    Ok(watcher)
 }
 
 /// Never returns. Whatever goes wrong, it builds the endpoint again.
@@ -76,8 +82,8 @@ pub async fn run(n: Arc<Inner>) {
             }
             r => r,
         };
-        let (ep, mdns) = match bound {
-            Ok(b) => b,
+        let ep = match bound {
+            Ok(ep) => ep,
             Err(e) => {
                 tracing::warn!("no network yet: {e:#}");
                 *lock(&n.net_error) = format!("{e:#}");
@@ -96,7 +102,7 @@ pub async fn run(n: Arc<Inner>) {
         n.net.send_replace(Some(ep.clone()));
         n.touch();
         let mut tasks = tokio::task::JoinSet::new();
-        tasks.spawn(watch_neighbours(n.clone(), mdns));
+        tasks.spawn(watch_neighbours(n.clone(), ep.clone()));
         if n.is_host() {
             tasks.spawn(host::accept(n.clone(), ep.clone()));
         }
@@ -113,7 +119,23 @@ pub async fn run(n: Arc<Inner>) {
     }
 }
 
-async fn watch_neighbours(n: Arc<Inner>, mdns: MdnsAddressLookup) {
+async fn watch_neighbours(n: Arc<Inner>, ep: Endpoint) {
+    // Another program may hold the multicast port. Links and the internet
+    // work without it.
+    let mdns = loop {
+        let result = multicast(&n, &ep);
+        let error = result.as_ref().err().map(|e| format!("{e:#}")).unwrap_or_default();
+        if std::mem::replace(&mut *lock(&n.multicast_error), error.clone()) != error {
+            if !error.is_empty() {
+                tracing::warn!("computers nearby are not found by themselves: {error}");
+            }
+            n.touch();
+        }
+        match result {
+            Ok(m) => break m,
+            Err(_) => tokio::time::sleep(Duration::from_secs(30)).await,
+        }
+    };
     let mut events = mdns.subscribe().await;
     while let Some(e) = events.next().await {
         match e {

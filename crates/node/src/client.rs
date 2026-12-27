@@ -252,7 +252,9 @@ async fn session(n: &Arc<Inner>, host: &Host, work: &Arc<Notify>) -> Result<()> 
         ready.await.context("no network")??.clone().expect("just checked")
     };
     n.set_link(&id, |l| {
-        if l.link != Link::Approval {
+        // After a failure it stays "not reachable" until it is, instead of
+        // promising something every few seconds.
+        if l.link != Link::Approval && l.error.is_empty() {
             l.link = Link::Connecting;
         }
     });

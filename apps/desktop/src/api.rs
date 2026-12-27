@@ -34,6 +34,7 @@ pub fn user_dir() -> PathBuf {
 #[derive(Clone)]
 pub struct Api {
     token: String,
+    #[cfg_attr(not(windows), allow(dead_code))]
     /// The Windows service answers, not this person's own background program.
     pub service: bool,
 }

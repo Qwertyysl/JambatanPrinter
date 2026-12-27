@@ -302,14 +302,16 @@ impl App {
             let (color, text) = match (online, snap.status["relay"].is_string()) {
                 (true, true) => (style::GOOD, t("Sedia di semua rangkaian", "Ready on any network")),
                 (true, false) => (style::GOOD, t("Sedia di rangkaian ini", "Ready on this network")),
-                _ => (style::WARN, t("Tiada rangkaian", "No network")),
+                _ if error.is_empty() => (egui::Color32::GRAY, t("Memulakan rangkaian…", "Starting the network…")),
+                _ => (style::BAD, t("Tiada rangkaian", "No network")),
             };
-            let r = ui.horizontal_wrapped(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 style::dot(ui, color);
                 ui.label(RichText::new(text).small());
             });
-            if !error.is_empty() {
-                r.response.on_hover_text(error);
+            if !online && !error.is_empty() {
+                // Built from the bottom up, so this stands above the state.
+                ui.add(egui::Label::new(RichText::new(error).small().weak()).wrap());
             }
             ui.label(RichText::new(snap.config.device_name.as_str()).small().strong());
         });

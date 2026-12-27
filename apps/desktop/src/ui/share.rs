@@ -52,7 +52,20 @@ pub fn show(ui: &mut Ui, link: &Link, snap: &Snap, state: &mut State) {
         });
     }
     style::section(ui, t("Printer di komputer ini", "Printers on this computer"));
-    if snap.printers.is_empty() {
+    let trouble = snap.status["printers_error"].as_str().unwrap_or_default();
+    if !trouble.is_empty() {
+        style::row(ui, |ui| {
+            ui.label(RichText::new(t("Senarai printer tidak dapat dibaca.", "The list of printers cannot be read.")).color(style::BAD));
+            ui.label(RichText::new(trouble).small().weak());
+        });
+    } else if snap.printers.is_empty() && snap.status["printers_read"] != true {
+        style::row(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(t("Mencari printer…", "Looking for printers…"));
+            });
+        });
+    } else if snap.printers.is_empty() {
         style::row(ui, |ui| {
             ui.label(t(
                 "Belum ada printer. Pasang printer di komputer ini seperti biasa; ia akan muncul di sini.",
@@ -101,6 +114,16 @@ fn printer(ui: &mut Ui, link: &Link, p: &Hosted, state: &mut State) {
             }
         });
     });
+    if !p.problem.is_empty() {
+        ui.label(
+            RichText::new(t(
+                "Pemacu printer ini tidak menjawab, jadi tetapannya belum dapat dibaca. Jambatan akan cuba lagi.",
+                "The driver of this printer does not answer, so its settings are not known yet. Jambatan tries again.",
+            ))
+            .color(style::WARN),
+        );
+        ui.label(RichText::new(&p.problem).small().weak());
+    }
     if !p.shared || !cfg!(windows) {
         return;
     }
