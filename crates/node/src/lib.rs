@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Notify, watch};
 
-pub use client::{HostStatus, NewJob};
+pub use client::{HostStatus, Link, NewJob};
 pub use host::Hosted;
 
 pub struct Options {

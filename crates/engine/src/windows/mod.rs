@@ -473,7 +473,7 @@ fn connection(port: &str) -> &'static str {
         "file"
     } else if first.starts_with("LPT") || first.starts_with("COM") {
         "cable"
-    } else if first.contains("127.0.0.1") || first.contains("LOCALHOST") {
+    } else if first.contains("127.0.0.1") || first.contains("LOCALHOST") || first.starts_with("JAMBATAN_") {
         "local"
     } else {
         "network"

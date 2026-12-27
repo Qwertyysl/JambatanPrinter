@@ -163,7 +163,18 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
     if let Err(e) = add_form(p, &name, w, h) {
         tracing::info!("cannot register the paper size: {e:#}");
     }
-    let listed = p.papers().into_iter().find(|m| m.name == name).and_then(|m| m.id.parse().ok());
+    // The driver notices new forms after a moment, and only for programs that
+    // open the printer anew.
+    let title = String::from_utf16_lossy(&p.name[..p.name.len() - 1]);
+    let mut listed: Option<u16> = None;
+    for _ in 0..10 {
+        let again = Printer::open(&title)?;
+        listed = again.papers().into_iter().find(|m| m.name == name).and_then(|m| m.id.parse().ok());
+        if listed.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
     for id in [listed, Some(DMPAPER_USER as u16)].into_iter().flatten() {
         let mut d = dm.clone();
         d.set_paper(id);
@@ -174,7 +185,7 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
             return Ok(d);
         }
     }
-    tracing::info!(listed, "the driver did not take the paper");
+    tracing::info!(?listed, form = form_exists(p, &name), "the driver did not take the paper");
     bail!(
         "the printer driver refused a paper size of {} × {} mm",
         w as f64 / 1000.0,
@@ -199,6 +210,13 @@ fn add_form(p: &Printer, name: &str, w: u32, h: u32) -> Result<()> {
     // 80: it exists already, which is just as good.
     ensure!(ok || e.raw_os_error() == Some(80), e);
     Ok(())
+}
+
+fn form_exists(p: &Printer, name: &str) -> bool {
+    let name = wide(name);
+    let mut need = 0;
+    let _ = unsafe { GetFormW(p.handle, PCWSTR(name.as_ptr()), 1, None, &mut need) };
+    need > 0
 }
 
 struct Paper<'a> {

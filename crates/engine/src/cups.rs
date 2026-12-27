@@ -83,7 +83,9 @@ impl Backend for CupsBackend {
                 name: name.into(),
                 model: String::new(),
                 port: uri.into(),
-                connection: uri.split(':').next().unwrap_or_default().into(),
+                // A printer that we added here ourselves must not be shared
+                // again.
+                connection: if uri.contains("//127.0.0.1:476") { "local" } else { uri.split(':').next().unwrap_or_default() }.into(),
                 location: String::new(),
                 is_default: default.as_deref() == Some(name),
                 state: PrinterState::Unknown,

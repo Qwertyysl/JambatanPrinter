@@ -100,6 +100,8 @@ pub struct Nearby {
 }
 
 pub struct NewJob {
+    /// Chosen by the caller, or `None` for a new one.
+    pub id: Option<String>,
     pub host_id: String,
     pub printer_id: String,
     /// The document. It is copied; the caller keeps the original.
@@ -697,7 +699,8 @@ impl Inner {
         {
             bail!(problem);
         }
-        let id = new_id();
+        let id = new.id.unwrap_or_else(new_id);
+        ensure!(is_valid_id(&id), "the job id is not valid");
         let dir = self.outbox(&id);
         let target = dir.join("document");
         let (path, asked) = (new.path, new.format);

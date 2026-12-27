@@ -243,6 +243,7 @@ impl Node {
                 };
                 let job = n
                     .submit(NewJob {
+                        id: None,
                         host_id: a.host_id,
                         printer_id: a.printer_id,
                         path: a.path,
