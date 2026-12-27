@@ -304,7 +304,9 @@ private fun Jobs(jobs: List<Job>, inner: PaddingValues, act: (String, JSONObject
                 supportingContent = {
                     Column {
                         val progress = if (j.state == "sending" && j.size > 0) " ${j.sent * 100 / j.size} %" else ""
-                        Text(stringResource(stateText(j.state)) + progress + " · " + DateUtils.getRelativeTimeSpanString(j.at))
+                        val recent = System.currentTimeMillis() - j.at < DateUtils.MINUTE_IN_MILLIS
+                        val at = if (recent) stringResource(R.string.just_now) else DateUtils.getRelativeTimeSpanString(j.at)
+                        Text(stringResource(stateText(j.state)) + progress + " · " + at)
                         if (j.pin != null && j.state == "held") Text("PIN: ${j.pin}", style = MaterialTheme.typography.titleMedium)
                         if (j.message.isNotEmpty()) Text(j.message)
                         if (j.warnings.isNotEmpty()) Text(stringResource(R.string.not_accepted, j.warnings.joinToString("; ")))

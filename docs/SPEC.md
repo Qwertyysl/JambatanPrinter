@@ -45,6 +45,7 @@ One computer (the **host**) has the printer. Phones and other computers (the **c
 | Client: outbox, resume, reconnect, live settings, own sizes | built |
 | Windows: window, tray, service, installer, driverless queue | built, tested on Windows Server 2025 in CI |
 | Android: pairing, shared files, Android's print screen, background delivery | built, tested on an Android 15 emulator in CI |
+| Network changes, own relay, public relay | built, tested in CI with Linux network namespaces |
 | Linux: same program, CUPS host and queue | built, tested in CI |
 | Original-driver mode (§4.6) | engine built, hidden in the window because it needs a driver on the client |
 | macOS, iOS, code signing, automatic updates | not built |
@@ -278,6 +279,8 @@ Printing between two *different* networks needs some reachable meeting point. Ch
 | **Off** | free | LAN only |
 
 LAN printing never depends on this setting.
+
+Public relays limit the speed of each connection; n0 does not publish the limit ([rate limiting](https://docs.iroh.computer/relays/rate-limiting)). Measured once from a GitHub runner with UDP blocked, so that nothing could go directly: a one-page document of under 1 kB came out after 0.1 s, 1 MB after 22 s, 5 MB after 144 s (`tests/net/run.sh public`). A direct connection does not have this limit.
 
 ### 7.4 Scenarios
 
@@ -529,16 +532,15 @@ Wording rule: no IP addresses, keys or ports on normal screens. "Waiting for *Sh
 
 ## 16. Performance
 
-Targets, **not measurements**:
-
-| Metric | Target |
-|---|---|
-| Host idle RAM / CPU | < 40 MB service, < 0.5 % CPU |
-| Window start | < 1 s |
-| LAN discovery | < 3 s |
-| Recovery after network change | < 10 s |
-| Submit overhead before first page | < 2 s for a 1 MB PDF on LAN |
-| Render | > 1 page/s at 300 dpi A4 |
+| Metric | Target | Measured in CI |
+|---|---|---|
+| Host idle RAM / CPU | < 40 MB service, < 0.5 % CPU | service 42 MB working set, 10 MB private; tray 31 MB; window 64 MB (Windows Server 2025). CPU not measured |
+| App on the phone | none | 46 MB PSS (Android 15 emulator) |
+| Window start | < 1 s | not measured |
+| LAN discovery | < 3 s | 0.4 s to pair on one switch (Linux namespaces) |
+| Recovery after network change | < 10 s | 0.1 to 11 s until the page is out; the longest is a new address on the same switch |
+| Submit overhead before first page | < 2 s for a 1 MB PDF on LAN | not measured |
+| Render | > 1 page/s at 300 dpi A4 | not measured |
 
 Strategy: documents are streamed to disk, never held whole during transfer; one page bitmap at a time; one print worker per printer, transfers concurrent; blocking spooler calls on dedicated threads because Microsoft documents that they may block **[V: M6]**.
 

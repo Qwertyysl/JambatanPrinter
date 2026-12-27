@@ -33,6 +33,7 @@
     <string name="pick_file">Choose a PDF or picture</string>
     <string name="no_printer">Connect to a computer in Jambatan first.</string>
     <string name="not_shared">This printer is no longer shared.</string>
+    <string name="just_now">just now</string>
     <string name="cannot_read">The file cannot be read.</string>
     <string name="sent">Sent to the computer</string>
     <string name="sent_later">The computer cannot be reached now. The job is sent when it returns.</string>

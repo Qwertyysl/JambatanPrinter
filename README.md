@@ -41,7 +41,7 @@ Semua pilihan datang daripada pemacu printer di komputer yang berkongsi. Kalau t
 ## Yang perlu diketahui
 
 - Komputer yang ada printer mesti hidup. Kalau ia mati, kerja menunggu di telefon atau komputer penghantar dan dihantar apabila ia kembali.
-- Cetak antara dua internet yang berbeza melalui pelayan perantara awam projek [iroh](https://docs.iroh.computer/concepts/relays) jika sambungan terus tidak dapat dibuat. Kandungan disulitkan dari hujung ke hujung. Pelayan itu percuma tetapi tiada jaminan sentiasa hidup; anda boleh guna pelayan sendiri dalam **Tetapan**.
+- Cetak antara dua internet yang berbeza melalui pelayan perantara awam projek [iroh](https://docs.iroh.computer/concepts/relays) jika sambungan terus tidak dapat dibuat. Kandungan disulitkan dari hujung ke hujung. Pelayan itu percuma, tiada jaminan sentiasa hidup, dan mengehadkan kelajuan: dalam ujian kami dokumen kecil sampai serta-merta, 1 MB ambil 22 saat, 5 MB lebih kurang 2½ minit. Anda boleh guna pelayan sendiri dalam **Tetapan**.
 - Peranti baru mesti mengimbas kod QR atau dibenarkan di komputer itu.
 
 ## Bina sendiri
