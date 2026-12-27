@@ -24,21 +24,9 @@ $net = Start-Job -ArgumentList "$out\real.ps" {
 Add-PrinterPort -Name net9100 -PrinterHostAddress 127.0.0.1 -PortNumber 9100
 Add-Printer -Name 'Kaunter PS' -DriverName 'Microsoft PS Class Driver' -PortName net9100
 
-# Stands for a computer where WMI does not answer: a program that asks it
-# waits for ever.
-Add-Type -Namespace W -Name Nt -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h);'
-$wmi = (sc.exe queryex Winmgmt | Select-String 'PID\s*:\s*(\d+)').Matches[0].Groups[1].Value
-[Diagnostics.Process]::EnterDebugMode()
-$wmi = Get-Process -Id $wmi
-"WMI runs in $($wmi.Id), suspended: $([W.Nt]::NtSuspendProcess($wmi.Handle))"
-
 '==== install'
 Start-Process (Resolve-Path 'dist\Jambatan-Setup.exe') -ArgumentList '/S' -Wait
 Check 'service runs' (Wait-Until 20 { (Get-Service Jambatan -ErrorAction SilentlyContinue).Status -eq 'Running' })
-Check 'on the network while WMI hangs' (Wait-Until 30 { (Jambatan status) -match '"online": true' })
-Check 'printers are read while WMI hangs' (Wait-Until 30 { (Jambatan call host.printers) -match 'Kaunter PS' })
-Jambatan status
-"WMI goes on: $([W.Nt]::NtResumeProcess($wmi.Handle))"
 $id = (Jambatan status | ConvertFrom-Json).id
 $rule = Get-NetFirewallRule -DisplayName Jambatan -ErrorAction SilentlyContinue
 Check 'firewall rule for every kind of network' ($rule -and "$($rule.Profile)" -in 'Any', 'Domain, Private, Public')
@@ -83,6 +71,15 @@ Check 'the service comes back and prints the waiting job' (Wait-Until 60 { @(Sta
 Ask 'client.jobs'
 $two.Kill()
 Stop-Job $net
+
+'==== WMI does not answer'
+. "$PSScriptRoot\wmi.ps1"
+Stop-Service Jambatan
+Without-Wmi {
+    sc.exe start Jambatan | Out-Null
+    Check 'on the network without WMI' (Wait-Until 15 { (Jambatan status) -match '"online": true' })
+    Check 'reads the printers without WMI' (Wait-Until 15 { (Jambatan call host.printers) -match 'Kaunter PS' })
+}
 
 '==== window'
 Start-Process $exe
