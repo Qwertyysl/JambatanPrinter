@@ -203,6 +203,41 @@ async fn jobs_wait_while_the_host_is_away_and_print_once_when_it_returns() {
     assert_eq!(r.sheets().len(), 1);
 }
 
+/// A computer that has just started knows its printers later than the network.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_is_still_starting_loses_no_job() {
+    let r = Rig::paired().await;
+    let file = r.pdf("a.pdf", 1, false);
+    r.host.shutdown().await;
+    r.paper.trouble.store(1, Ordering::SeqCst);
+    r.host.call("host.refresh", Value::Null).await.unwrap();
+    until(|| async { r.host.call("host.printers", Value::Null).await.unwrap() == json!([]) }).await;
+    until(|| async { r.link().await != "online" }).await;
+    let id = r.print(&file, json!({})).await.unwrap();
+    until(|| async { r.client.my_job(&id).unwrap().message.contains("not connected") }).await;
+    assert_eq!(r.client.my_job(&id).unwrap().state, JobState::Waiting);
+    r.paper.trouble.store(0, Ordering::SeqCst);
+    r.state(&id, JobState::Done).await;
+    assert_eq!(r.sheets().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_of_printers_is_never_sent_before_it_is_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let paper = Arc::new(VirtualBackend::new(dir.path().join("paper")));
+    paper.trouble.store(2, Ordering::SeqCst);
+    let host = node(dir.path(), "host", Some(paper.clone()));
+    let client = node(dir.path(), "client", None);
+    until(|| async { host.call("status", Value::Null).await.unwrap()["addrs"][0].is_string() }).await;
+    let link = host.call("host.pair_begin", Value::Null).await.unwrap();
+    client.call("client.pair", json!({ "target": link["link"] })).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_ne!(client.call("client.hosts", Value::Null).await.unwrap()[0]["link"], "online");
+    paper.trouble.store(0, Ordering::SeqCst);
+    until(|| async { client.call("client.hosts", Value::Null).await.unwrap()[0]["link"] == "online" }).await;
+    assert_eq!(client.hosts()[0].printers.len(), 2);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_owner_decides_who_may_print() {
     let r = Rig::new().await;

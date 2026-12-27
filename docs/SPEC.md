@@ -298,6 +298,7 @@ Public relays limit the speed of each connection; n0 does not publish the limit 
 ### 7.5 Reconnect rules
 
 * The client holds one connection with a 3 s keep-alive, a 10 s idle timeout, and per path a 2 s keep-alive and 6 s timeout, so that a dead path is noticed quickly. A separate watcher asks the host every 3 s whether it still answers and waits up to 8 s, or 2 s once the host has announced another address.
+* A host that has just started answers questions about printers only after it has read them once. A job for a printer that it does not see (unplugged, spooler still starting) stays in the client's outbox and is tried again; it fails only if the printer is there and not shared.
 * Reconnect immediately on: OS network-change event, multicast sighting of a paired host, user action, new job. Otherwise back off 1, 2, 4 … 30 s, forever.
 * Android does not let native code watch interfaces reliably; Kotlin's `NetworkCallback` calls iroh's `network_change()`.
 * The host never "gives up" either: the engine watches its own endpoint and rebuilds it if it dies.

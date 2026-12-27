@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, watch};
 
 const JOBS: &str = "jobs";
 const PAIRING_TIME: Duration = Duration::from_secs(600);
@@ -37,6 +37,9 @@ pub struct Pending {
 
 pub struct HostState {
     printers: Mutex<Vec<SharedPrinter>>,
+    /// The printers were read at least once. After a start this takes a while,
+    /// above all while the computer itself is starting.
+    listed: watch::Sender<bool>,
     checked: Mutex<HashMap<String, (Instant, Option<blake3::Hash>)>>,
     jobs: Mutex<BTreeMap<String, Job>>,
     cancel: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -91,6 +94,7 @@ impl HostState {
         }
         Self {
             printers: Mutex::default(),
+            listed: watch::Sender::new(false),
             checked: Mutex::default(),
             jobs: Mutex::new(jobs),
             cancel: Mutex::default(),
@@ -175,10 +179,14 @@ async fn refresh_printers(n: &Arc<Inner>) -> Result<()> {
         Ok(out)
     })
     .await?;
-    let mut now = lock(&n.host.printers);
-    if *now != fresh {
+    let changed = {
+        let mut now = lock(&n.host.printers);
+        let changed = *now != fresh;
         *now = fresh;
-        drop(now);
+        changed
+    };
+    n.host.listed.send_replace(true);
+    if changed {
         printers_changed(n);
     }
     Ok(())
@@ -754,6 +762,10 @@ async fn serve(n: &Arc<Inner>, incoming: Incoming, strangers: Arc<tokio::sync::S
 
 async fn answer(n: &Arc<Inner>, id: &str, conn: &Connection, mut send: SendStream, mut recv: RecvStream) -> Result<()> {
     let req: Request = tokio::time::timeout(wire::ANSWER, wire::recv(&mut recv)).await.context("no request")??;
+    if matches!(req, Request::Printers | Request::Options { .. } | Request::Submit { .. }) {
+        let mut listed = n.host.listed.subscribe();
+        let _ = tokio::time::timeout(wire::ANSWER / 2, listed.wait_for(|l| *l)).await;
+    }
     let reply = match (req, n.device(id)) {
         (Request::Hello { device_name, platform, .. }, device) => {
             if device.is_some() {
@@ -856,6 +868,10 @@ async fn submit(
             // Sent before; the answer got lost.
             return Ok(Reply::Submit { offset: None, job: Box::new(j.clone()) });
         }
+    }
+    if !lock(&n.host.printers).iter().any(|p| p.info.id == asked.printer_id) {
+        // Unplugged, or Windows is still starting. The job waits for it.
+        return refuse(ErrorCode::Busy, "the printer is not connected to the computer now");
     }
     let Some(printer) = n.printers_for(&device).into_iter().find(|p| p.info.id == asked.printer_id) else {
         return refuse(ErrorCode::NotFound, "this printer is not shared with this device");

@@ -21,6 +21,8 @@ pub struct VirtualBackend {
     pub page_delay_ms: AtomicU32,
     /// While false every printer reports that it is offline.
     pub online: Mutex<bool>,
+    /// What the list of printers does: 0 works, 1 is empty, 2 fails.
+    pub trouble: AtomicU32,
 }
 
 impl VirtualBackend {
@@ -30,6 +32,7 @@ impl VirtualBackend {
             next: AtomicU32::new(1),
             page_delay_ms: AtomicU32::new(0),
             online: Mutex::new(true),
+            trouble: AtomicU32::new(0),
         }
     }
 }
@@ -51,6 +54,11 @@ fn feature(id: &str, name: &str, group: FeatureGroup, options: &[(&str, &str)], 
 
 impl Backend for VirtualBackend {
     fn list(&self) -> Result<Vec<PrinterInfo>> {
+        match self.trouble.load(Ordering::SeqCst) {
+            1 => return Ok(vec![]),
+            2 => bail!("the printing system is not running"),
+            _ => {}
+        }
         let state = if *self.online.lock().unwrap() { PrinterState::Ready } else { PrinterState::Offline };
         Ok([COLOR_PRINTER, RECEIPT_PRINTER]
             .iter()
