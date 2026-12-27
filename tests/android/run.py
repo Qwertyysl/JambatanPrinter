@@ -51,8 +51,8 @@ def screen():
 
 
 def find(want):
-    """A text, or a resource id that starts with `id/`."""
-    for n in screen().iter("node"):
+    """A text, or a resource id that starts with `id/`. Buttons come after a title with the same text."""
+    for n in reversed(list(screen().iter("node"))):
         if want.startswith("id/") and n.get("resource-id", "").endswith(":" + want):
             return n
         if want in (n.get("text"), n.get("content-desc")):
