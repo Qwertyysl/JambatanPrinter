@@ -29,7 +29,13 @@ object Send {
     suspend fun uri(context: Context, uri: Uri, host: String, printer: String, settings: Settings) {
         val file = temporary(context)
         try {
-            withContext(Dispatchers.IO) { fetch(context, uri, file) }
+            try {
+                withContext(Dispatchers.IO) { fetch(context, uri, file) }
+            } catch (e: IOException) {
+                throw IOException(context.getString(R.string.cannot_read), e)
+            } catch (e: RuntimeException) { // whatever the other app throws, a missing permission included
+                throw IOException(context.getString(R.string.cannot_read), e)
+            }
             file(context, file, nameOf(context, uri), host, printer, settings)
         } finally {
             file.delete()
@@ -53,11 +59,11 @@ object Send {
         val type = context.contentResolver.getType(uri).orEmpty()
         if (type.startsWith("image/") && type !in setOf("image/jpeg", "image/png")) {
             // Phones also take HEIC and WebP, which printers do not know.
-            val picture = decode(context, uri) ?: throw IOException(context.getString(R.string.cannot_read))
+            val picture = decode(context, uri) ?: throw IOException("not a picture")
             file.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 95, it) }
             return
         }
-        val from = context.contentResolver.openInputStream(uri) ?: throw IOException(context.getString(R.string.cannot_read))
+        val from = context.contentResolver.openInputStream(uri) ?: throw IOException("no data")
         from.use { i -> file.outputStream().use(i::copyTo) }
     }
 

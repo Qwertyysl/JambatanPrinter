@@ -370,7 +370,7 @@ If the client changes nothing, no conversion happens and the host's settings are
 * The range comes from `DC_MINEXTENT`/`DC_MAXEXTENT` (Windows) or the PPD's custom range (CUPS) and is sent to the client. The client shows width × height fields in mm, checks the range, and can save named sizes ("Receipt 80 × 200"). Saved sizes appear in Android's normal print dialog.
 * Applying: (1) a driver paper within 1 mm is used directly; (2) otherwise `DMPAPER_USER` with width and length; (3) the result is **verified** by asking the driver for the physical page size; (4) if the driver ignored it, a form is created with `AddFormW` and selected; (5) if it still refuses, the job **fails with a clear message** instead of wasting paper.
 * Version 4 drivers take the size through the PrintTicket (`psk:CustomMediaSize`) instead.
-* Limit: a printer whose driver has no custom range cannot print custom sizes from the host either. Such version 4 drivers still report `DC_MINEXTENT`/`DC_MAXEXTENT`, namely the bounds of their named papers **[V: CI, Microsoft Print to PDF]**. Jambatan recognises this and does not offer the field.
+* Limit: a printer whose driver has no custom range cannot print custom sizes from the host either. Such drivers still report `DC_MINEXTENT`/`DC_MAXEXTENT`, namely the bounds of their named papers **[V: CI, eight drivers of Windows]**. Jambatan recognises this and does not offer the field.
 
 ### 9.5 Colour
 

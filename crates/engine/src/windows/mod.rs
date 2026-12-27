@@ -193,25 +193,16 @@ impl Printer {
         if lo == -1 || hi == -1 || w1 <= w0 || h1 <= h0 {
             return None;
         }
-        // For version 4 drivers without custom sizes, Windows answers with the
-        // smallest and largest of their named papers.
+        // Drivers without custom sizes answer with the smallest and largest of
+        // their named papers.
         let beyond = papers.iter().all(|m| m.w_um > w0 + 200)
             || papers.iter().all(|m| m.h_um > h0 + 200)
             || papers.iter().all(|m| m.w_um + 200 < w1)
             || papers.iter().all(|m| m.h_um + 200 < h1);
         let real = beyond
-            || self.driver_version() != Some(4)
             || self.array::<u16>(DC_PAPERS, 1, now).contains(&(DMPAPER_USER as u16))
             || gdi::size_in_ticket(self, dm, w1, h1);
         real.then_some(CustomMedia { min_w_um: w0, max_w_um: w1, min_h_um: h0, max_h_um: h1 })
-    }
-
-    fn driver_version(&self) -> Option<u32> {
-        let mut need = 0;
-        let _ = unsafe { GetPrinterDriverW(self.handle, PCWSTR::null(), 2, None, &mut need) };
-        let mut buf = Buffer::new(need);
-        unsafe { GetPrinterDriverW(self.handle, PCWSTR::null(), 2, Some(buf.bytes()), &mut need) }.ok().ok()?;
-        Some(unsafe { buf.items::<DRIVER_INFO_2W>(1) }[0].cVersion)
     }
 
     /// Everything the driver offers, with `base` as the current choice.

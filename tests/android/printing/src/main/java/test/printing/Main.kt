@@ -1,8 +1,11 @@
 package test.printing
 
 import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
@@ -12,12 +15,35 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.print.pdf.PrintedPdfDocument
+import android.provider.MediaStore
 import java.io.FileOutputStream
 
 class Main : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) getSystemService(PrintManager::class.java).print("From an app", OnePage(), null)
+        if (savedInstanceState != null) return
+        val name = intent.getStringExtra("share")
+        if (name != null) share(name) else getSystemService(PrintManager::class.java).print("From an app", OnePage(), null)
+    }
+
+    /** Shares a new PDF, as a file manager does. */
+    private fun share(name: String) {
+        val row = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+        }
+        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, row)!!
+        val pdf = PdfDocument()
+        val page = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+        page.canvas.drawRect(72f, 72f, 144f, 144f, Paint().apply { color = Color.BLUE })
+        pdf.finishPage(page)
+        contentResolver.openOutputStream(uri)!!.use(pdf::writeTo)
+        pdf.close()
+        startActivity(
+            Intent(Intent.ACTION_SEND).setType("application/pdf").setClassName("app.jambatan", "app.jambatan.PrintActivity")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
+        finish()
     }
 
     private inner class OnePage : PrintDocumentAdapter() {

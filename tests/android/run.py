@@ -123,24 +123,8 @@ class Computer:
 
 
 def share(name):
-    """Shares a PDF from the phone's downloads with Jambatan."""
-    c = "0 0 1 rg 72 698 72 72 re f"
-    objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << >> >>",
-            f"<< /Length {len(c)} >>\nstream\n{c}\nendstream"]
-    with open(f"{work}/{name}", "w") as f:
-        f.write("%PDF-1.4\n" + "".join(f"{i} 0 obj\n{o}\nendobj\n" for i, o in enumerate(objs, 1)) + "trailer << /Size 5 /Root 1 0 R >>\n%%EOF\n")
-    adb("push", f"{work}/{name}", f"/sdcard/Download/{name}")
-    shell(f"content call --method scan_volume --uri content://media --arg external_primary", check=False)
-    row = ""
-    for _ in range(20):
-        row = shell(f"content query --uri content://media/external/file --projection _id --where \"_display_name='{name}'\"")
-        if "_id=" in row:
-            break
-        time.sleep(1)
-    uri = "content://media/external/file/" + re.search(r"_id=(\d+)", row)[1]
-    shell("input keyevent HOME")
-    shell(f"am start -W -a android.intent.action.SEND -t application/pdf --eu android.intent.extra.STREAM {uri} --grant-read-uri-permission -n app.jambatan/.PrintActivity")
+    """Another app shares a PDF with Jambatan."""
+    shell(f"am start -f 0x10008000 -n test.printing/.Main --es share {name}")
 
 
 def main(pc):
@@ -190,14 +174,12 @@ def main(pc):
     check("on the paper that was typed in", (m.get("w_um"), m.get("h_um")) == (80000, 200000))
 
     print("==== Android's own print screen", flush=True)
-    shell("am start -n test.printing/.Main")
+    shell("am start -f 0x10008000 -n test.printing/.Main")
     tap("id/destination_spinner", 60)
     picture("6-destinations")
     if wait("Virtual Colour Printer", 10) is None:
         tap("All printers…")
     tap("Virtual Colour Printer", 30)
-    if wait("Use Jambatan?", 5) is not None:
-        tap("OK")
     time.sleep(3)
     tap("id/expand_collapse_handle")
     picture("7-android-print")
@@ -209,6 +191,8 @@ def main(pc):
     tap("OK")
     time.sleep(2)
     tap("id/print_button")
+    if wait("Use Jambatan?", 5) is not None:  # Android asks this once per print service
+        tap("OK")
     check("a job from another app is printed", until(60, lambda: pc.done("From an app")))
     s = pc.done("From an app")[0]["settings"] if pc.done("From an app") else {}
     print("  ", s)

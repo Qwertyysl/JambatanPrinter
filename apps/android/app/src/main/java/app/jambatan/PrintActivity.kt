@@ -152,8 +152,6 @@ private fun PrintScreen(shared: List<Uri>, wanted: String?, close: () -> Unit) {
                                 fail(e)
                             } catch (e: IOException) {
                                 fail(e)
-                            } catch (e: SecurityException) {
-                                fail(e)
                             } finally {
                                 sending = false
                             }

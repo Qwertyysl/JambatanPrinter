@@ -9,7 +9,7 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "test.printing"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 36
     }
 }

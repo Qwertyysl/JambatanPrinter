@@ -71,6 +71,9 @@ Run 'mono' $pdf "$out\a4.pdf" '{"features":{"color":"mono"}}' "$out\r-mono.pdf"
 # This driver has named papers only. It must say so, not print on the wrong one.
 $caps = Get-Content "$out\caps-Microsoft_Print_to_PDF.json" -Raw | ConvertFrom-Json
 if ($caps.custom_media) { $failed += 'Print to PDF offers sizes that it refuses' }
+# So has this older one; it was seen to refuse 250 × 300 mm.
+$caps = Get-Content "$out\caps-T_MS_Publisher_Color_Printer.json" -Raw | ConvertFrom-Json
+if ($caps.custom_media) { $failed += 'MS Publisher Color Printer offers sizes that it refuses' }
 $refused = (& $tool $pdf "$out\receipt.pdf" '{"media_from_document":true}' "$out\r-receipt.pdf" 2>&1) -join ' '
 $refused
 if ($refused -notmatch 'refused a paper size|custom paper sizes') { $failed += 'own size on Print to PDF is refused with the reason' }
@@ -80,8 +83,6 @@ foreach ($p in $extra.Keys) {
     & $tool $p "$out\a4.pdf" '{"features":{"color":"mono"}}'
     & $tool $p "$out\receipt.pdf" '{"media_from_document":true}'
     if ($p -match 'Imagesetter' -and $LASTEXITCODE -ne 0) { $failed += "$p with its own size" }
-    # An older driver: does it take a size between its named papers?
-    if ($p -match 'Color Printer') { & $tool $p "$out\a4.pdf" '{"media":{"w_um":250000,"h_um":300000}}' }
     if (Test-Path $extra[$p]) { Get-Item $extra[$p] | Format-Table Name, Length }
 }
 Get-ChildItem $out | Format-Table Name, Length
