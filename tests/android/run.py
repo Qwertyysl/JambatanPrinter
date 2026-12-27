@@ -194,9 +194,9 @@ def main(pc):
         shell("input keyevent KEYCODE_MOVE_END; input keyevent " + "KEYCODE_DEL " * 8 + f"; input text {value}")
     picture("5-own-size")
     tap("OK")
-    # Closes the keyboard only if it is still there.
-    if "mInputShown=true" in shell("dumpsys input_method | grep mInputShown", check=False):
-        shell("input keyevent BACK")
+    # The button stands above the keyboard and moves down with it. "Back" would
+    # leave the page if the keyboard was already going.
+    until(5, lambda: "mInputShown=true" not in shell("dumpsys input_method | grep mInputShown", check=False))
     tap("Print")
     check("the PDF is printed", until(60, lambda: pc.done("one.pdf")))
     s = pc.done("one.pdf")[0]["settings"] if pc.done("one.pdf") else {}

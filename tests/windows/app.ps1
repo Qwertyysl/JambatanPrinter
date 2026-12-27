@@ -186,6 +186,11 @@ Check 'shares nothing' (Wait-Until 20 { (Jambatan status) -match '"is_host": fal
 if ($q) {
     'Hello from a client' | Out-Printer -Name $q.os_name
     Check 'and prints on the other computer' (Wait-Until 60 { (Get-ChildItem "$out\office\paper").Count -ge 2 })
+    # Windows asks about each job while it is taken in; none may be lost by that.
+    $n = (Get-ChildItem "$out\office\paper").Count
+    1..10 | ForEach-Object { "Page $_" | Out-Printer -Name $q.os_name }
+    Check 'ten more in a row all arrive' (Wait-Until 90 { (Get-ChildItem "$out\office\paper").Count -eq $n + 10 })
+    "  $((Get-ChildItem "$out\office\paper").Count - $n) arrived"
 }
 
 '==== log of the service'

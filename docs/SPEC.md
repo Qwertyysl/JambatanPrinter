@@ -245,7 +245,7 @@ Non-Rust pieces, kept as small as possible:
 ## 6. IPP / IPPS architecture
 
 * IPP is used **between the operating system and our agent on the same machine**, because that is the interface operating systems understand. It is not used across the network, where it would tie us to addresses and certificates.
-* The agent implements IPP/2.0 with `Print-Job`, `Create-Job`, `Send-Document`, `Validate-Job`, `Cancel-Job`, `Get-Job-Attributes`, `Get-Jobs`, `Get-Printer-Attributes`, `Identify-Printer`, and the attributes in table 5 of PWG 5100.14 (IPP Everywhere 1.1) **[V: P1]**.
+* The agent implements IPP/2.0 with `Print-Job`, `Create-Job`, `Send-Document`, `Validate-Job`, `Cancel-Job`, `Get-Job-Attributes`, `Get-Jobs`, `Get-Printer-Attributes`, `Identify-Printer`, and the attributes in table 5 of PWG 5100.14 (IPP Everywhere 1.1) **[V: P1]**. A job is known from `Create-Job` until it is in the outbox: Windows asks about it in between, and cancelled the job when the answer was "not found" **[V: CI, Windows Server 2022]**.
 * The class driver of Windows ignores custom size ranges **[V: CI on Windows Server 2025]**. A user therefore adds own sizes per printer ("80 × 200"), which the agent offers as named papers.
 * Capability mapping: `media-supported` including `custom_min_…`/`custom_max_…`, `media-col-database` with a size range, `media-source`, `media-type`, `sides`, `print-color-mode`, `print-quality`, `printer-resolution`, `finishings`, `output-bin`.
 * IPPS is not used on loopback: traffic never leaves the machine. The agent binds only `127.0.0.1` and rejects requests whose `Host` header is not loopback (protects against DNS rebinding from a browser).

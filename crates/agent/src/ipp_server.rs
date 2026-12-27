@@ -16,12 +16,23 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-/// Created, but still without a document.
+/// Created, but not in the outbox yet.
 pub struct OpenJob {
     id: String,
     key: String,
     attrs: Attrs,
     since: Instant,
+    /// Its document is being taken in.
+    arriving: bool,
+}
+
+/// Forgets an open job, also when the connection ends in the middle.
+struct Arriving<'a>(&'a Inner, i32);
+
+impl Drop for Arriving<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.open).remove(&self.1);
+    }
 }
 
 /// How long the printing system sees a job as active while its host cannot be
@@ -157,9 +168,9 @@ impl Req<'_> {
             let no = number(&id);
             {
                 let mut open = lock(&self.n.open);
-                open.retain(|_, o| o.since.elapsed().as_secs() < 3600);
+                open.retain(|_, o| o.arriving || o.since.elapsed().as_secs() < 3600);
                 let attrs = self.job.iter().chain(&self.oper).cloned().collect();
-                open.insert(no, OpenJob { id, key: self.key.into(), attrs, since: Instant::now() });
+                open.insert(no, OpenJob { id, key: self.key.into(), attrs, since: Instant::now(), arriving: false });
             }
             Ok(vec![(DelimiterTag::JobAttributes, self.state_attrs(no, 3, "job-incoming", ""))])
         } else if is(Operation::SendDocument) {
@@ -169,12 +180,28 @@ impl Req<'_> {
             let no = self.job_number().context("no job").map_err(failed)?;
             if self.size == 0 {
                 // An empty last document only closes the job.
-                lock(&self.n.open).remove(&no);
+                let mut open = lock(&self.n.open);
+                if open.get(&no).is_some_and(|o| o.arriving) {
+                    return Ok(vec![(DelimiterTag::JobAttributes, self.state_attrs(no, 3, "job-incoming", ""))]);
+                }
+                open.remove(&no);
+                drop(open);
                 return self.find(q, no).map(|j| vec![(DelimiterTag::JobAttributes, self.job_attrs(q, &j))]);
             }
-            let open = lock(&self.n.open).remove(&no).filter(|o| o.key == self.key);
-            let open = open.ok_or_else(|| Refused(StatusCode::ServerErrorMultipleDocumentJobsNotSupported, "one document per job".into()))?;
-            let j = self.submit(q, open.id, &open.attrs).await.map_err(failed)?;
+            // It stays open until it is in the outbox: the system asks about it
+            // in the meantime, and Windows cancels a job that is not known.
+            let open = lock(&self.n.open).get_mut(&no).filter(|o| o.key == self.key && !o.arriving).map(|o| {
+                o.arriving = true;
+                (o.id.clone(), std::mem::take(&mut o.attrs))
+            });
+            let (id, attrs) = open.ok_or_else(|| Refused(StatusCode::ServerErrorMultipleDocumentJobsNotSupported, "one document per job".into()))?;
+            let _arriving = Arriving(self.n, no);
+            let j = self.submit(q, id, &attrs).await.map_err(failed)?;
+            if lock(&self.n.open).remove(&no).is_none() {
+                // Cancelled in the meantime.
+                self.n.node.my_cancel(&j.id).map_err(failed)?;
+                return self.find(q, no).map(|j| vec![(DelimiterTag::JobAttributes, self.job_attrs(q, &j))]);
+            }
             Ok(vec![(DelimiterTag::JobAttributes, self.job_attrs(q, &j))])
         } else if is(Operation::GetJobAttributes) {
             let no = self.job_number().context("no job").map_err(failed)?;
