@@ -1,0 +1,49 @@
+[package]
+name = "jambatan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Shares printers with other computers and phones, on any network"
+build = "build.rs"
+
+[[bin]]
+name = "jambatan"
+path = "src/main.rs"
+
+[dependencies]
+jambatan-core.workspace = true
+jambatan-engine.workspace = true
+jambatan-node.workspace = true
+jambatan-agent.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "glow", "x11"] }
+image.workspace = true
+qrcode = { version = "0.15", default-features = false }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["dx12", "wgsl"] }
+raw-window-handle = "0.6"
+tray-icon = { version = "0.29", default-features = false }
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-service = "0.8"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[lints]
+workspace = true

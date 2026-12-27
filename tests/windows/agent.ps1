@@ -35,8 +35,9 @@ if ($q) {
     '==== untouched, then changed, then from an ordinary program'
     & $tool $q.Name $pdf '{}'
     & $tool $q.Name $pdf '{"features":{"color":"mono","duplex":"one-sided"},"media":{"w_um":80000,"h_um":200000}}'
+    & $tool $q.Name $pdf '{"features":{"color":"mono","duplex":"one-sided"}}'
     'Hello from an ordinary program' | Out-Printer -Name $q.Name
-    for ($i = 0; $i -lt 60 -and (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count -lt 3; $i++) { Start-Sleep 1 }
+    for ($i = 0; $i -lt 60 -and (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count -lt 4; $i++) { Start-Sleep 1 }
     Get-PrintJob -PrinterName $q.Name | Format-List Id, DocumentName, JobStatus
 }
 Get-ChildItem "$dir\paper" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $($_.Length)"; if ($_.Name -eq 'job.json') { Get-Content $_ } }
@@ -46,4 +47,4 @@ Get-Content "$out\loop.err" | ForEach-Object { ($_ -replace 'IppAttribute \{ nam
 Get-WinEvent -LogName 'Microsoft-Windows-PrintService/Admin' -MaxEvents 15 -ErrorAction SilentlyContinue | Format-List Message
 $sheets = (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count
 if (-not $q) { throw 'Windows did not add the printer' }
-if ($sheets -lt 3) { throw "only $sheets of 3 jobs arrived" }
+if ($sheets -lt 4) { throw "only $sheets of 4 jobs arrived" }

@@ -183,7 +183,10 @@ pub struct Offer {
 impl Offer {
     /// `own` are the settings that the user of this computer saved for the
     /// printer; they count as defaults here.
-    pub fn new(caps: &Caps, own: &Settings) -> Self {
+    ///
+    /// `sizes` are papers that the user wants to find in every program. Some
+    /// systems show only papers with a name and no range to choose from.
+    pub fn new(caps: &Caps, own: &Settings, sizes: &[MediaSize]) -> Self {
         let chosen = |id: &str| -> Option<String> {
             own.features.get(id).cloned().or_else(|| caps.feature(id).and_then(|x| x.default.clone()))
         };
@@ -208,6 +211,12 @@ impl Offer {
             let n = media_name(&m.name, m.w_um, m.h_um);
             if media.iter().all(|x| x.0 != n) {
                 media.push((n, m.w_um, m.h_um));
+            }
+        }
+        for s in sizes.iter().filter(|s| caps.media_problem(s).is_none()) {
+            let n = media_name(s.name.as_deref().unwrap_or("custom"), s.w_um, s.h_um);
+            if media.iter().all(|x| !(near(x.1, s.w_um) && near(x.2, s.h_um))) {
+                media.push((n, s.w_um, s.h_um));
             }
         }
         let d = own.media.as_ref().or(caps.default_media.as_ref()).map_or((210_000, 297_000, ""), |d| {
@@ -238,6 +247,12 @@ impl Offer {
     fn default_of(&self, id: &str, words: &[(String, String)]) -> Option<String> {
         let d = self.caps.feature(id)?.default.as_ref()?;
         words.iter().find(|(_, o)| o == d).map(|(k, _)| k.clone())
+    }
+
+    /// Changes whenever the printing system should read the printer anew.
+    pub fn mark(&self) -> String {
+        let all = (&self.color_modes, &self.sides, &self.trays, &self.types, &self.media, self.defaults());
+        blake3::hash(format!("{all:?}").as_bytes()).to_hex()[..16].to_string()
     }
 
     pub fn defaults(&self) -> Defaults {
@@ -491,7 +506,7 @@ mod tests {
 
     #[test]
     fn what_the_user_did_not_choose_is_left_to_the_host() {
-        let o = Offer::new(&caps(), &Settings::default());
+        let o = Offer::new(&caps(), &Settings::default(), &[]);
         // Send every announced default back, as printing systems do.
         let all = o.attributes();
         let back: Vec<_> = all
@@ -505,14 +520,14 @@ mod tests {
         let mut now = caps();
         now.features[0].default = Some("color".into());
         now.default_media = Some(MediaSize { w_um: 62_000, h_um: 29_000, name: None });
-        let new = Offer::new(&now, &Settings::default());
+        let new = Offer::new(&now, &Settings::default(), &[]);
         assert_ne!(new.defaults(), o.defaults());
         assert_eq!(new.settings(&back, true, &o.defaults()), Settings::default());
     }
 
     #[test]
     fn choices_come_back_as_the_drivers_own_options() {
-        let o = Offer::new(&caps(), &Settings::default());
+        let o = Offer::new(&caps(), &Settings::default(), &[]);
         let size = col([("x-dimension", int(7972)), ("y-dimension", int(19967))]);
         let s = o.settings(
             &[

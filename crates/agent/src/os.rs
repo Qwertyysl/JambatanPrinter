@@ -65,6 +65,18 @@ pub async fn remove(q: &Queue) -> Result<()> {
     .map(drop)
 }
 
+/// Windows reads a printer once. Adding it again makes it look again.
+#[cfg(windows)]
+pub async fn refresh(q: &Queue) -> Result<()> {
+    remove(q).await?;
+    add(q, None).await
+}
+
+#[cfg(unix)]
+pub async fn refresh(q: &Queue) -> Result<()> {
+    add(q, None).await
+}
+
 /// Printer drivers installed on this computer.
 #[cfg(windows)]
 pub async fn drivers() -> Result<Vec<String>> {

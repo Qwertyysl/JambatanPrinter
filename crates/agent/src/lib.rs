@@ -10,7 +10,7 @@ mod ipp_server;
 mod os;
 
 use anyhow::{Context, Result, ensure};
-use jambatan_core::{DocFormat, store};
+use jambatan_core::{DocFormat, MediaSize, store};
 use jambatan_node::{NewJob, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,6 +41,12 @@ pub struct Queue {
     pub raw_port: Option<u16>,
     #[serde(default)]
     pub defaults: attrs::Defaults,
+    /// The user's own paper sizes, offered next to the driver's.
+    #[serde(default)]
+    pub sizes: Vec<MediaSize>,
+    /// What the system was told when it last read the printer.
+    #[serde(default)]
+    pub mark: String,
 }
 
 #[derive(Clone)]
@@ -121,7 +127,21 @@ impl Agent {
     pub async fn call(&self, method: &str, p: Value) -> Result<Value> {
         let n = &self.0;
         Ok(match method {
-            "queue.list" => serde_json::to_value(&*lock(&n.queues))?,
+            "queue.list" => {
+                let all = lock(&n.queues).clone();
+                let list = all.into_iter().map(|q| {
+                    // Still usable, but the system shows old values.
+                    let outdated = q.raw_port.is_none() && n.offer(&q).is_ok_and(|o| o.mark() != q.mark);
+                    let mut v = serde_json::to_value(q)?;
+                    v["outdated"] = outdated.into();
+                    Ok(v)
+                });
+                Value::Array(list.collect::<Result<_>>()?)
+            }
+            "queue.refresh" => {
+                let sizes = p.get("sizes").filter(|s| !s.is_null()).map(|s| serde_json::from_value(s.clone())).transpose()?;
+                serde_json::to_value(n.refresh(p["key"].as_str().context("wrong arguments")?, sizes).await?)?
+            }
             "queue.add" => serde_json::to_value(n.add(serde_json::from_value(p)?).await?)?,
             "queue.remove" => {
                 n.remove(p["key"].as_str().context("wrong arguments")?).await?;
@@ -158,7 +178,7 @@ impl Inner {
         let hosts = self.node.hosts();
         let host = hosts.iter().find(|h| h.id == q.host_id).context("the host was removed")?;
         let p = host.printers.iter().find(|p| p.info.id == q.printer_id).context("this printer is no longer shared")?;
-        Ok(attrs::Offer::new(&p.caps, &host.defaults.get(&q.printer_id).cloned().unwrap_or_default()))
+        Ok(attrs::Offer::new(&p.caps, &host.defaults.get(&q.printer_id).cloned().unwrap_or_default(), &q.sizes))
     }
 
     fn save(&self, change: impl FnOnce(&mut Vec<Queue>)) -> Result<()> {
@@ -182,13 +202,45 @@ impl Inner {
             let used: Vec<u16> = lock(&self.queues).iter().filter_map(|q| q.raw_port).collect();
             (FIRST_RAW_PORT..).find(|p| !used.contains(p)).expect("fewer than 17000 printers")
         });
-        let q = Queue { key, host_id: a.host_id, printer_id: a.printer_id, os_name: name, raw_port, defaults: Default::default() };
-        let q = Queue { defaults: self.offer(&q)?.defaults(), ..q };
+        let q = Queue { key, host_id: a.host_id, printer_id: a.printer_id, os_name: name, raw_port, defaults: Default::default(), sizes: vec![], mark: String::new() };
+        let q = self.offered(q)?;
         // Known before the system asks what the printer can do.
         self.save(|l| l.push(q.clone()))?;
         self.listen_raw(&q);
         if let Err(e) = os::add(&q, a.driver.as_deref()).await {
             self.forget(&q.key)?;
+            return Err(e);
+        }
+        Ok(q)
+    }
+
+    fn offered(&self, q: Queue) -> Result<Queue> {
+        let o = self.offer(&q)?;
+        Ok(Queue { defaults: o.defaults(), mark: o.mark(), ..q })
+    }
+
+    /// Makes the system read the printer anew, after the host's settings or
+    /// the user's own paper sizes changed.
+    async fn refresh(&self, key: &str, sizes: Option<Vec<MediaSize>>) -> Result<Queue> {
+        let old = self.queue(key).context("this printer was not added here")?;
+        let mut q = old.clone();
+        if let Some(s) = sizes {
+            let hosts = self.node.hosts();
+            let printer = hosts.iter().filter(|h| h.id == q.host_id).flat_map(|h| &h.printers).find(|p| p.info.id == q.printer_id);
+            let printer = printer.context("this printer is no longer shared")?;
+            if let Some(problem) = s.iter().find_map(|s| printer.caps.media_problem(s)) {
+                anyhow::bail!(problem);
+            }
+            anyhow::ensure!(s.len() <= 50, "too many paper sizes");
+            q.sizes = s;
+        }
+        let q = self.offered(q)?;
+        let put = |new: Queue| self.save(|l| l.iter_mut().filter(|x| x.key == key).for_each(|x| *x = new.clone()));
+        put(q.clone())?;
+        if q.raw_port.is_none()
+            && let Err(e) = os::refresh(&q).await
+        {
+            put(old)?;
             return Err(e);
         }
         Ok(q)
@@ -260,6 +312,7 @@ impl Inner {
                     doc_name: name.unwrap_or_else(|| "Document".into()),
                     user: user.unwrap_or_default(),
                     settings: Default::default(),
+                    complete: false,
                     hold: false,
                 })
                 .await

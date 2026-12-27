@@ -37,7 +37,7 @@ struct Item {
     sent: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Link {
     #[default]
@@ -78,7 +78,7 @@ pub struct ClientState {
 }
 
 /// A host as shown to the user.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct HostStatus {
     pub id: String,
     pub name: String,
@@ -92,7 +92,7 @@ pub struct HostStatus {
     pub defaults: BTreeMap<String, Settings>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Nearby {
     pub id: String,
     pub name: String,
@@ -111,6 +111,9 @@ pub struct NewJob {
     pub doc_name: String,
     pub user: String,
     pub settings: Settings,
+    /// The settings are all there is; this device's standing choices for the
+    /// printer are already in them or were taken out by the user.
+    pub complete: bool,
     pub hold: bool,
 }
 
@@ -695,7 +698,10 @@ impl Inner {
     pub async fn submit(self: &Arc<Self>, new: NewJob) -> Result<Job> {
         let host = self.host_record(&new.host_id).context("this computer is not in the list")?;
         let printer = host.printers.iter().find(|p| p.info.id == new.printer_id).cloned().context("this printer is no longer shared")?;
-        let settings = host.defaults.get(&new.printer_id).cloned().unwrap_or_default().merged_with(&new.settings);
+        let settings = match host.defaults.get(&new.printer_id) {
+            Some(own) if !new.complete => own.merged_with(&new.settings),
+            _ => new.settings,
+        };
         if let Some(m) = &settings.media
             && new.format != Some(DocFormat::Raw)
             && let Some(problem) = printer.caps.media_problem(m)

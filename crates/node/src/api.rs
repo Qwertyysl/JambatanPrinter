@@ -78,6 +78,8 @@ struct Print {
     #[serde(default)]
     settings: Settings,
     #[serde(default)]
+    complete: bool,
+    #[serde(default)]
     hold: bool,
 }
 
@@ -255,6 +257,7 @@ impl Node {
                         doc_name,
                         user: a.user,
                         settings: a.settings,
+                        complete: a.complete,
                         hold: a.hold,
                     })
                     .await?;

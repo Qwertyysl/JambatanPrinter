@@ -159,6 +159,11 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
     {
         return Ok(d);
     }
+    match custom_by_ticket(p, dm, w, h) {
+        Ok(d) if fits(&d) => return Ok(d),
+        Ok(_) => tracing::info!("the driver took the size in its ticket but not for printing"),
+        Err(e) => tracing::info!("no custom size through the ticket: {e:#}"),
+    }
     let name = format!("Jambatan {}x{} mm", w as f64 / 1000.0, h as f64 / 1000.0);
     if let Err(e) = add_form(p, &name, w, h) {
         tracing::info!("cannot register the paper size: {e:#}");
@@ -191,6 +196,16 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
         w as f64 / 1000.0,
         h as f64 / 1000.0
     )
+}
+
+/// Newer drivers keep a custom size among their own settings, which only
+/// they can fill in from a PrintTicket.
+fn custom_by_ticket(p: &Printer, dm: &DevMode, w: u32, h: u32) -> Result<DevMode> {
+    let pt = Provider::open(p)?;
+    let base = pt.ticket(dm)?;
+    let (delta, unknown) = ticket::custom_media(&pt.capabilities(&base)?, w, h)?;
+    ensure!(unknown.is_empty(), "the driver does not offer {}", unknown.join(", "));
+    checked(p, &pt.devmode(&pt.merge(&base, &delta)?)?)
 }
 
 /// Registers a paper size with Windows. Needs administrator rights, which the

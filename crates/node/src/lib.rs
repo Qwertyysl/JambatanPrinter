@@ -11,7 +11,8 @@ mod wire;
 
 use anyhow::{Context, Result};
 use client::ClientState;
-use config::{Config, Device, Host, SavedPreset};
+pub use config::{Config, Device, Internet, Rules};
+use config::{Host, SavedPreset};
 use host::HostState;
 use iroh::{Endpoint, SecretKey};
 use jambatan_core::{Job, store};
@@ -21,8 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Notify, watch};
 
-pub use client::{HostStatus, Link, NewJob};
-pub use host::Hosted;
+pub use client::{HostStatus, Link, Nearby, NewJob};
+pub use host::{Hosted, Pending};
 
 pub struct Options {
     /// Folder for the key, settings, queue and history.
@@ -191,6 +192,11 @@ impl Node {
         if let Some(ep) = ep {
             ep.close().await;
         }
+    }
+
+    /// Whether there are printers here and devices that may use them.
+    pub fn shares_something(&self) -> bool {
+        self.0.hosted().iter().any(|p| p.shared) && self.0.devices.read(|d| !d.is_empty())
     }
 
     pub fn config(&self) -> Config {

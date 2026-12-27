@@ -47,6 +47,11 @@ async fn main() -> anyhow::Result<()> {
         for p in [COLOR_PRINTER, RECEIPT_PRINTER] {
             let a = json!({ "host_id": host.id(), "printer_id": jambatan_engine::printer_id(p) });
             match agent.call("queue.add", a).await {
+                Ok(q) if p == COLOR_PRINTER => {
+                    println!("added {q}");
+                    let own = json!({ "key": q["key"], "sizes": [{ "w_um": 80_000, "h_um": 200_000 }] });
+                    println!("own size {:?}", agent.call("queue.refresh", own).await);
+                }
                 Ok(q) => println!("added {q}"),
                 Err(e) => println!("cannot add {p}: {e:#}"),
             }

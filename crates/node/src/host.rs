@@ -11,7 +11,7 @@ use jambatan_core::std_feature as f;
 use jambatan_core::*;
 use jambatan_engine::render::Document;
 use jambatan_engine::{Cancelled, PrintRequest, SpoolState};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,7 +27,7 @@ const MAX_JOBS_PER_DEVICE: usize = 200;
 const KEEP_FAILED: u64 = 24 * 3600 * 1000;
 const KEEP_RECORDS: u64 = 7 * 24 * 3600 * 1000;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pending {
     pub id: String,
     pub name: String,
@@ -63,7 +63,7 @@ struct Upload {
 }
 
 /// A printer on this computer, as shown to its owner.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Hosted {
     #[serde(flatten)]
     pub info: PrinterInfo,

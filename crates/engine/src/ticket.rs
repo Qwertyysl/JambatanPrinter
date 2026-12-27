@@ -230,6 +230,11 @@ pub fn vendor_features(capabilities: &str, ticket: &str) -> anyhow::Result<Vec<F
             continue;
         }
         let Some((kind, _)) = parameter_kind(d) else { continue };
+        // Drivers also keep their whole state in one, which is nothing to type.
+        let unusable = matches!(kind, ValueKind::Text { max, .. } if max > 1000) || name.ends_with("DevmodeSnapshot");
+        if unusable {
+            continue;
+        }
         let id = format!("{PARAM}{name}");
         let shown = property(d, "psk:DisplayName").filter(|n| !n.is_empty());
         out.push(Feature {
@@ -334,6 +339,20 @@ pub fn delta(capabilities: &str, wanted: &[(&str, &str)]) -> anyhow::Result<(Str
     Ok((xml, unknown))
 }
 
+/// A ticket that asks for a paper of any size, in micrometres. Returns what
+/// the driver lacks for it as well.
+pub fn custom_media(capabilities: &str, w_um: u32, h_um: u32) -> anyhow::Result<(String, Vec<String>)> {
+    let size = |v: u32| format!("{CUSTOM}{v}");
+    delta(
+        capabilities,
+        &[
+            ("pt:psk:PageMediaSize", "psk:CustomMediaSize"),
+            ("pt:=psk:PageMediaSizeMediaSizeWidth", &size(w_um)),
+            ("pt:=psk:PageMediaSizeMediaSizeHeight", &size(h_um)),
+        ],
+    )
+}
+
 #[derive(Default)]
 struct Names(Vec<String>);
 
@@ -410,6 +429,29 @@ mod tests {
         let r = refused(CAPS).unwrap();
         assert_eq!((r.len(), r[1].never), (2, true));
         assert_eq!(f[1].options[1].id, "[PagesPerSheet=2]");
+    }
+
+    #[test]
+    fn a_paper_of_any_size_is_asked_for_in_the_drivers_own_terms() {
+        assert_eq!(custom_media(CAPS, 80_000, 200_000).unwrap().1.len(), 3);
+        let size = |n: &str| {
+            format!(
+                r#"<psf:ParameterDef name="psk:PageMediaSizeMediaSize{n}">
+<psf:Property name="psf:DataType"><psf:Value xsi:type="xsd:QName">xsd:integer</psf:Value></psf:Property>
+<psf:Property name="psf:MinValue"><psf:Value xsi:type="xsd:integer">50800</psf:Value></psf:Property>
+<psf:Property name="psf:MaxValue"><psf:Value xsi:type="xsd:integer">900000</psf:Value></psf:Property></psf:ParameterDef>"#
+            )
+        };
+        let option = r#"<psf:Option name="psk:CustomMediaSize">
+<psf:ScoredProperty name="psk:MediaSizeWidth"><psf:ParameterRef name="psk:PageMediaSizeMediaSizeWidth"/></psf:ScoredProperty>
+<psf:ScoredProperty name="psk:MediaSizeHeight"><psf:ParameterRef name="psk:PageMediaSizeMediaSizeHeight"/></psf:ScoredProperty></psf:Option></psf:Feature>"#;
+        let caps = CAPS.replacen("</psf:Feature>", option, 1).replace("</psf:PrintCapabilities>", &(size("Width") + &size("Height") + "</psf:PrintCapabilities>"));
+        let (xml, unknown) = custom_media(&caps, 80_000, 200_000).unwrap();
+        assert!(unknown.is_empty(), "{unknown:?}");
+        let s = selected(&xml).unwrap();
+        assert_eq!(s["psk:PageMediaSize"], "psk:CustomMediaSize");
+        assert_eq!(s["=psk:PageMediaSizeMediaSizeHeight"], "Custom.200000");
+        assert_eq!(custom_media(&caps, 20_000, 200_000).unwrap().1.len(), 1);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/engine", "crates/node", "crates/agent"]
+members = ["apps/desktop", "crates/core", "crates/engine", "crates/node", "crates/agent"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ publish = false
 jambatan-core = { path = "crates/core" }
 jambatan-engine = { path = "crates/engine" }
 jambatan-node = { path = "crates/node" }
+jambatan-agent = { path = "crates/agent" }
 anyhow = "1"
 base64 = "0.22"
 blake3 = "1.8"

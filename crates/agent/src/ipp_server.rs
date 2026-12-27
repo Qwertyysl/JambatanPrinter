@@ -262,6 +262,7 @@ impl Req<'_> {
                 doc_name: find("job-name").or_else(|| find("document-name")).unwrap_or_else(|| "Document".into()),
                 user: find("requesting-user-name").unwrap_or_default(),
                 settings,
+                complete: false,
                 hold: false,
             })
             .await
@@ -324,7 +325,7 @@ impl Req<'_> {
         let p = host.and_then(|h| h.printers.iter().find(|p| p.info.id == q.printer_id));
         let own = host.and_then(|h| h.defaults.get(&q.printer_id).cloned()).unwrap_or_default();
         let blank = Caps { max_copies: 1, ..Default::default() };
-        let offer = Offer::new(p.map_or(&blank, |p| &p.caps), &own);
+        let offer = Offer::new(p.map_or(&blank, |p| &p.caps), &own, &q.sizes);
         let online = host.is_some_and(|h| h.link == jambatan_node::Link::Online);
         let model = p.map(|p| p.info.model.as_str()).filter(|m| !m.is_empty()).unwrap_or("Shared printer");
         let state = p.map(|p| p.info.state).unwrap_or_default();

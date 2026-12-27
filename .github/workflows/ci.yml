@@ -32,6 +32,16 @@ jobs:
             run: cargo build -p jambatan-engine --example print && pwsh tests/windows/engine.ps1
           - name: agent
             run: cargo build -p jambatan-engine --example print && cargo build -p jambatan-agent --example loopback && pwsh tests/windows/agent.ps1
+          - name: app
+            run: |
+              if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+              cargo build -p jambatan-node --example node
+              if ($LASTEXITCODE) { exit 1 }
+              pwsh installer/build.ps1
+              if ($LASTEXITCODE) { exit 1 }
+              New-Item -ItemType Directory -Force out | Out-Null
+              Copy-Item dist/Jambatan-Setup.exe out/
+              pwsh tests/windows/app.ps1
     name: windows ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
