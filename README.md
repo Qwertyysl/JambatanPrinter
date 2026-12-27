@@ -106,7 +106,7 @@ cd apps/android && ./gradlew :app:assembleRelease
    openssl pkcs12 -in kunci.p12 -nocerts -nodes -out kunci.pem
    ```
 
-4. Buat release di GitHub dan muat naik kedua-dua fail dengan nama asal: `Jambatan-Setup.exe` dan `Jambatan.apk`. Nama tag tidak penting.
+4. Buat release di GitHub dan muat naik kedua-dua fail dengan nama asal: `Jambatan-Setup.exe` dan `Jambatan.apk`. Nama tag tidak penting. Jangan tanda sebagai *pre-release*; app hanya melihat release yang GitHub tunjukkan sebagai *Latest*.
 
 Kalau kunci itu hilang, app yang sudah dipasang tidak akan menerima versi baharu lagi. Jangan masukkannya ke dalam repo.
 
