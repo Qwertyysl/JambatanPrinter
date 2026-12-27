@@ -10,7 +10,7 @@ Get-WindowsOptionalFeature -Online | Where-Object FeatureName -like '*Print*' | 
 Get-PrinterDriver | Format-Table Name, MajorVersion
 Get-Service *print*, *ipp*, *spool* | Format-Table Name, Status
 
-$env:RUST_LOG = 'jambatan=info,jambatan_agent=debug'
+$env:RUST_LOG = 'jambatan=info,jambatan_agent=trace'
 $p = Start-Process 'target\debug\examples\loopback.exe' -ArgumentList $dir, 'add' -PassThru -NoNewWindow -RedirectStandardOutput "$out\loop.out" -RedirectStandardError "$out\loop.err"
 for ($i = 0; $i -lt 600 -and -not (Select-String -Path "$out\loop.out" -Pattern '^ready' -Quiet); $i++) { Start-Sleep -Milliseconds 500 }
 '==== what the agent said'; Get-Content "$out\loop.out"
@@ -45,35 +45,53 @@ if ($q) {
     '==== many short jobs in a row'
     wevtutil sl Microsoft-Windows-PrintService/Operational /e:true
     wevtutil sl Microsoft-Windows-PrintService/Operational /ms:104857600
-    # Another queue of the same kind without Jambatan, to compare with.
+    wevtutil sl Microsoft-Windows-PrintService/Admin /e:true
+    # The same driver without Jambatan and without IPP, to compare with.
     $raw = Start-Job {
-        $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 9100); $l.Start(); $n = 0
-        while ($true) { $c = $l.AcceptTcpClient(); $m = [IO.MemoryStream]::new(); $c.GetStream().CopyTo($m); $c.Close(); if ($m.Length) { $n++; $n } }
+        $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 9100); $l.Start()
+        while ($true) { $c = $l.AcceptTcpClient(); $m = [IO.MemoryStream]::new(); $c.GetStream().CopyTo($m); $c.Close(); if ($m.Length) { 1 } }
     }
-    Add-PrinterDriver -Name 'Microsoft PS Class Driver'
     Add-PrinterPort -Name net9100 -PrinterHostAddress 127.0.0.1 -PortNumber 9100
-    Add-Printer -Name 'Not ours' -DriverName 'Microsoft PS Class Driver' -PortName net9100
-    function Row($name, $what) {
-        $from = Get-Date
-        1..400 | ForEach-Object { "Page $_" | Out-Printer -Name $name }
+    Add-Printer -Name 'Not ours' -DriverName $q.DriverName -PortName net9100
+    $sum = @{}; $script:shown = 0
+    function Arrived($name) { if ($name -eq 'Not ours') { @(Receive-Job $raw -Keep).Count } else { (Get-ChildItem "$dir\paper").Count } }
+    function Row($name, $what, $jobs, [switch]$single) {
+        $from = Get-Date; $before = Arrived $name
+        foreach ($i in 1..$jobs) {
+            "Page $i" | Out-Printer -Name $name
+            if ($single) { for ($w = 0; $w -lt 200 -and (Get-PrintJob -PrinterName $name); $w++) { Start-Sleep -Milliseconds 100 } }
+        }
         for ($i = 0; $i -lt 60 -and (Get-PrintJob -PrinterName $name); $i++) { Start-Sleep 1 }
         Start-Sleep 5
-        $e = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Operational'; StartTime = $from } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match [regex]::Escape($name) -or $_.Id -in 800, 801, 805 }
-        "$what`: printed $(@($e | Where-Object Id -eq 307).Count), deleted by Windows $(@($e | Where-Object Id -eq 310).Count), $([int]((Get-Date) - $from).TotalSeconds) s"
+        $e = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Operational'; StartTime = $from } -ErrorAction SilentlyContinue)
+        $mine = $e | Where-Object { $_.Message -match [regex]::Escape($name) }
+        $gone = @($mine | Where-Object Id -eq 310)
+        $r = [pscustomobject]@{ jobs = $jobs; printed = @($mine | Where-Object Id -eq 307).Count; deleted = $gone.Count; arrived = (Arrived $name) - $before; seconds = [int]((Get-Date) - $from).TotalSeconds }
+        "$what`: $($r | ConvertTo-Json -Compress)"
+        if (-not $sum[$what]) { $sum[$what] = @() }
+        $sum[$what] += $r
+        foreach ($g in $gone) {
+            if ($script:shown++ -ge 6) { break }
+            '-- one that Windows deleted'
+            $a = $g.TimeCreated.AddMilliseconds(-450); $b = $g.TimeCreated.AddMilliseconds(250)
+            @($e) + @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Admin'; StartTime = $from } -ErrorAction SilentlyContinue) | Where-Object { $_ -and $_.TimeCreated -ge $a -and $_.TimeCreated -le $b } | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff')) $($_.Id) $($_.Message)" }
+            $ta = $a.ToUniversalTime().ToString('HH:mm:ss.fff'); $tb = $b.ToUniversalTime().ToString('HH:mm:ss.fff')
+            Get-Content "$out\loop.err" | Where-Object { $_.Length -gt 23 -and $_ -match 'ipp answer|local connection' -and $_.Substring(11, 12) -ge $ta -and $_.Substring(11, 12) -le $tb } | ForEach-Object { $_.Substring(11, [Math]::Min(170, $_.Length - 11)) }
+        }
     }
-    $before = (Get-ChildItem "$dir\paper").Count
-    Row $q.Name 'as Windows makes it'
-    "  arrived $((Get-ChildItem "$dir\paper").Count - $before)"
-    Row 'Not ours' 'without Jambatan'
-    "  arrived $(@(Receive-Job $raw).Count)"
-    rundll32.exe printui.dll,PrintUIEntry /Xs /n "$($q.Name)" attributes +Queued | Out-Null
-    Start-Sleep 3
-    Get-CimInstance Win32_Printer | Format-Table Name, Queued, DoCompleteFirst, Attributes
-    $before = (Get-ChildItem "$dir\paper").Count
-    Row $q.Name 'printing after spooling'
-    "  arrived $((Get-ChildItem "$dir\paper").Count - $before)"
+    function Queued($how) { rundll32.exe printui.dll,PrintUIEntry /Xs /n "$($q.Name)" attributes $how | Out-Null; Start-Sleep 3; (Get-CimInstance Win32_Printer | Where-Object Name -eq $q.Name).Queued }
+    foreach ($block in 1..4) {
+        Row $q.Name 'as Windows makes it' 500
+        Row 'Not ours' 'same driver without Jambatan' 500
+        Queued '+Queued'
+        Row $q.Name 'printing after spooling' 500
+        Queued '-Queued'
+    }
+    Row $q.Name 'one at a time' 300 -single
+    '==== together'
+    foreach ($k in $sum.Keys) { "$k`: " + (('jobs', 'printed', 'deleted', 'arrived' | ForEach-Object { $f = $_; "$f $(($sum[$k] | Measure-Object $f -Sum).Sum)" }) -join ', ') }
 }
-Get-ChildItem "$dir\paper" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $($_.Length)"; if ($_.Name -eq 'job.json') { Get-Content $_ } }
+Get-ChildItem "$dir\paper" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 30 | ForEach-Object { "$($_.FullName) $($_.Length)"; if ($_.Name -eq 'job.json') { Get-Content $_ } }
 Stop-Process $p
 '==== requests from Windows'
 Get-Content "$out\loop.err" | ForEach-Object { ($_ -replace 'IppAttribute \{ name: BoundedString \{ inner: ', '' -replace 'BoundedString \{ inner: ', '') } | ForEach-Object { $_.Substring(0, [Math]::Min(2500, $_.Length)) } | Select-Object -First 80

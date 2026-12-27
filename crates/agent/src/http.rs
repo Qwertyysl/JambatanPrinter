@@ -21,7 +21,7 @@ const MAX_DOCUMENT: usize = 4 << 30;
 
 pub async fn serve(a: Agent, listener: TcpListener) -> Result<()> {
     loop {
-        let (s, _) = match listener.accept().await {
+        let (s, from) = match listener.accept().await {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("cannot accept a local connection: {e}");
@@ -29,6 +29,7 @@ pub async fn serve(a: Agent, listener: TcpListener) -> Result<()> {
                 continue;
             }
         };
+        tracing::trace!("local connection from {from}");
         let a = a.clone();
         tokio::spawn(async move {
             let service = hyper::service::service_fn(move |r| {
@@ -38,6 +39,7 @@ pub async fn serve(a: Agent, listener: TcpListener) -> Result<()> {
             if let Err(e) = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(s), service).await {
                 tracing::debug!("local connection ended: {e}");
             }
+            tracing::trace!("local connection from {from} is over");
         });
     }
 }
