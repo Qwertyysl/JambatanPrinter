@@ -11,7 +11,7 @@ Kongsi printer yang disambung ke satu komputer dengan komputer lain dan telefon 
 | Windows 10/11 64-bit | [`dist/Jambatan-Setup.exe`](dist/Jambatan-Setup.exe) |
 | Android 8 ke atas | [`dist/Jambatan.apk`](dist/Jambatan.apk) |
 
-Kedua-dua fail ialah versi 0.1.2: dibina daripada commit `07cad13`; `dist/SHA256SUMS` ada checksumnya. Kedua-duanya belum ditandatangani oleh pihak yang dikenali Microsoft atau Google. Windows akan memaparkan "Windows protected your PC": tekan **More info**, kemudian **Run anyway**. Android akan minta kebenaran memasang aplikasi dari pelayar atau pengurus fail anda.
+Kedua-dua fail ialah versi 0.1.3: dibina daripada commit `c1a602e`; `dist/SHA256SUMS` ada checksumnya. Kedua-duanya belum ditandatangani oleh pihak yang dikenali Microsoft atau Google. Windows akan memaparkan "Windows protected your PC": tekan **More info**, kemudian **Run anyway**. Android akan minta kebenaran memasang aplikasi dari pelayar atau pengurus fail anda.
 
 ### Komputer yang ada printer
 

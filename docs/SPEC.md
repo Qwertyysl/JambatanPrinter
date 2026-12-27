@@ -298,6 +298,8 @@ Public relays limit the speed of each connection; n0 does not publish the limit 
 | 20 Mbit/s, 40 ms, 0.5% lost | 4 MB | 6.4–7.9 | 2.2 |
 | 10 Mbit/s, 60 ms, 1% lost | 4 MB | 23–34 | 4.2–4.5 |
 
+One case became slower: when the host gets another address on the same network in the middle of a document, going on takes up to 4 s longer than before (8 MB at 20 Mbit/s: 3.9–7.8 s instead of 3.8). Nothing is lost.
+
 The sender decides, so it is the using device that needs the new version. BBR3 does not help on a public relay: through a relay limited to 60 kB/s both took the same time. The apps say when a connection goes through a relay.
 
 ### 7.4 Scenarios
@@ -353,6 +355,17 @@ Android: a `MulticastLock` is held while the app or print dialog is active. The 
 | 9 | Driver settings built (§9.3), pages rendered and handed to the driver | host |
 | 10 | Spooler job watched until it leaves the queue or reports an error | host |
 | 11 | State pushed to the client | network |
+
+**Where the time goes** (Windows Server 2025 on a GitHub runner, `tests/windows/long.ps1`, one run)
+
+| | 10 pages of photos | 60 pages of text |
+|---|---|---|
+| What Windows sends | PDF, 17 MB | PDF, 1.3 MB |
+| Program is done after | 12.5 s | 6.7 s |
+| Host has it after, same machine | 13.9 s | 8.2 s |
+| Our drawing and the driver of the host: Print to PDF / MS Publisher Color / PCL6 | 14.9 / 8.9 / 3.5 s | 12.0 / 3.9 / 6.6 s |
+
+Packing the documents again does not make them smaller (17.2 MB became 18.1 MB), so the transfer has no compression.
 
 **Where rendering happens**
 
