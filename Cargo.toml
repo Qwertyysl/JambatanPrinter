@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/engine"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+jambatan-core = { path = "crates/core" }
+jambatan-engine = { path = "crates/engine" }
+jambatan-node = { path = "crates/node" }
+jambatan-agent = { path = "crates/agent" }
+anyhow = "1"
+base64 = "0.22"
+blake3 = "1.8"
+data-encoding = "2.11"
+getrandom = "0.3"
+hayro = "0.10"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+iroh = { version = "1.7", default-features = false, features = ["tls-ring", "portmapper"] }
+iroh-mdns-address-lookup = "0.6.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Panics must unwind: page rendering is isolated with catch_unwind, and the
+# Android DNS code in iroh relies on it too.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[workspace.lints.clippy]
+chunks_exact_to_as_chunks = "allow"
