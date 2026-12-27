@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// Marks an answer, because a driver may write to the output as well.
@@ -24,6 +24,8 @@ const MARK: &str = "\u{1}answer ";
 const CANCEL: &str = "cancel";
 /// A cancelled job may finish the page it is at.
 const CANCEL_TIME: Duration = Duration::from_secs(15);
+/// How long the child waits for another question.
+const LINGER: Duration = Duration::from_secs(10);
 
 #[derive(Serialize, Deserialize)]
 enum Ask {
@@ -170,19 +172,61 @@ pub struct Isolated {
     command: Box<dyn Fn() -> Command + Send + Sync>,
     /// Waits for the next question. More are started when several questions
     /// come at once, and are not kept.
-    idle: Mutex<Option<Worker>>,
+    idle: Arc<Mutex<Idle>>,
     /// How long a driver may think.
     pub patience: Duration,
+    /// The child asks the printers of this system, not pretended ones.
+    pub system: bool,
+}
+
+struct Idle {
+    worker: Option<Worker>,
+    since: Instant,
+    /// A thread is there to end it.
+    minded: bool,
+}
+
+impl Idle {
+    /// Keeps `w` for the next question, but not for long: drivers take
+    /// memory, and most of the time nobody has a question.
+    fn keep(this: &Arc<Mutex<Self>>, w: Worker) {
+        let mut idle = lock(this);
+        (idle.worker, idle.since) = (Some(w), Instant::now());
+        if idle.minded {
+            return;
+        }
+        let shared = this.clone();
+        let mind = move || {
+            loop {
+                let mut idle = lock(&shared);
+                let left = LINGER.saturating_sub(idle.since.elapsed());
+                if idle.worker.is_none() || left.is_zero() {
+                    idle.minded = false;
+                    let old = idle.worker.take();
+                    drop(idle);
+                    drop(old);
+                    return;
+                }
+                drop(idle);
+                std::thread::sleep(left);
+            }
+        };
+        idle.minded = std::thread::Builder::new().stack_size(128 << 10).spawn(mind).is_ok();
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Isolated {
     pub fn new(command: impl Fn() -> Command + Send + Sync + 'static) -> Self {
-        Self { command: Box::new(command), idle: Mutex::default(), patience: Duration::from_secs(30) }
+        Self { command: Box::new(command), idle: Arc::new(Mutex::new(Idle { worker: None, since: Instant::now(), minded: false })), patience: Duration::from_secs(30), system: false }
     }
 
     fn ask<T: DeserializeOwned>(&self, ask: &Ask, stop: Option<&AtomicBool>) -> Result<T> {
         let line = serde_json::to_string(ask)?;
-        let kept = self.idle.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let kept = lock(&self.idle).worker.take();
         // The kept one may have died since the last question.
         let kept = kept.and_then(|mut w| matches!(w.child.try_wait(), Ok(None)).then_some(w));
         let mut w = kept.map_or_else(|| Worker::start((self.command)()), Ok)?;
@@ -216,7 +260,7 @@ impl Isolated {
         let answer = serde_json::from_str(&answer).context("unexpected answer")?;
         // A cancel that came too late must not hit the next question.
         if stopping.is_none() {
-            *self.idle.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
+            Idle::keep(&self.idle, w);
         }
         match answer {
             Answer::Ok(v) => Ok(serde_json::from_value(v)?),
@@ -256,6 +300,9 @@ impl Backend for Isolated {
     }
     fn user_defaults(&self, printer: &str) -> Result<Option<Vec<u8>>> {
         self.ask(&Ask::UserDefaults { printer: printer.into() }, None)
+    }
+    fn watch(&self, changed: Box<dyn Fn() + Send>) -> bool {
+        self.system && crate::watch_system(changed)
     }
     fn set_defaults(&self, printer: &str, data: &[u8]) -> Result<bool> {
         self.ask(&Ask::SetDefaults { printer: printer.into(), data: data.into() }, None)

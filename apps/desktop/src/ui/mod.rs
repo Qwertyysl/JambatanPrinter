@@ -3,6 +3,8 @@
 
 mod choose;
 mod jobs;
+mod place;
+mod role;
 mod settings;
 mod share;
 mod style;
@@ -15,30 +17,25 @@ use eframe::egui;
 use egui::{Align, Layout, RichText};
 use jambatan_agent::Queue;
 use jambatan_core::Job;
-use jambatan_node::{Config, Device, Hosted, HostStatus, Nearby, Pending};
+use jambatan_node::{Config, Device, Hosted, HostStatus, Nearby, Pending, Role};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg(windows)]
+pub use place::bring_back;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Page {
+    #[default]
     Share,
     Use,
     Jobs,
     Settings,
-}
-
-impl Page {
-    pub fn named(s: &str) -> Self {
-        match s {
-            "use" => Self::Use,
-            "jobs" => Self::Jobs,
-            "settings" => Self::Settings,
-            _ => Self::Share,
-        }
-    }
 }
 
 /// Everything the running part told us last.
@@ -53,8 +50,12 @@ pub struct Snap {
     pub hosts: Vec<HostStatus>,
     pub nearby: Vec<Nearby>,
     pub queues: Vec<Added>,
+    /// Printers that the system did not accept, and why.
+    pub refused: HashMap<String, String>,
     pub host_jobs: Vec<Job>,
     pub my_jobs: Vec<Value>,
+    #[cfg(windows)]
+    pub service: crate::service::Health,
 }
 
 /// A printer that was added to this computer's own list.
@@ -105,6 +106,12 @@ impl Link {
             lock(&l.busy).retain(|b| *b != tag);
             l.ctx.request_repaint();
         });
+    }
+
+    #[cfg(windows)]
+    pub fn look_again(&self) {
+        lock(&self.snap).service = crate::service::health();
+        self.ctx.request_repaint();
     }
 
     pub fn call(&self, method: &'static str, args: Value) {
@@ -167,8 +174,11 @@ fn fetch(a: &Api) -> Result<Snap> {
         hosts: list(a, "client.hosts"),
         nearby: list(a, "client.nearby"),
         queues: list(a, "queue.list"),
+        refused: a.get("queue.refused").unwrap_or_default(),
         host_jobs: list(a, "host.jobs"),
         my_jobs: list(a, "client.jobs"),
+        #[cfg(windows)]
+        service: crate::service::health(),
     })
 }
 
@@ -183,16 +193,20 @@ struct App {
     using: using::State,
     settings: settings::State,
     choose: Option<choose::Choose>,
+    size: Option<(f32, f32)>,
+    #[cfg(windows)]
+    focused: bool,
 }
 
-pub fn run(page: Page) -> Result<()> {
-    run_with(page, "")
-}
-
-/// `link` is put into the box for it. Connecting stays a decision of the
-/// user, because any web page can open such a link.
-pub fn run_with(page: Page, link: &str) -> Result<()> {
-    let using = using::State::with(link);
+/// `what` is a page, a link from another computer, or empty for what was
+/// shown last.
+pub fn run(what: &str) -> Result<()> {
+    #[cfg(windows)]
+    let Some(_only) = place::only_one(what) else { return Ok(()) };
+    let place = place::Place::load();
+    let (width, height) = place.size.unwrap_or((960.0, 660.0));
+    let size = [width.clamp(680.0, 3000.0), height.clamp(460.0, 2000.0)];
+    let what = what.to_string();
     lang::set("");
     let icon = image::load_from_memory(include_bytes!("../../assets/icon.png"))?.to_rgba8();
     let (width, height) = icon.dimensions();
@@ -200,12 +214,14 @@ pub fn run_with(page: Page, link: &str) -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title("Jambatan")
             .with_app_id("jambatan")
-            .with_inner_size([960.0, 660.0])
+            .with_inner_size(size)
             .with_min_inner_size([680.0, 460.0])
             .with_icon(egui::IconData { rgba: icon.into_raw(), width, height }),
         // Direct3D works without a graphics driver too, OpenGL does not.
         #[cfg(windows)]
         renderer: eframe::Renderer::Wgpu,
+        #[cfg(windows)]
+        wgpu_options: little_memory(),
         #[cfg(not(windows))]
         renderer: eframe::Renderer::Glow,
         ..Default::default()
@@ -224,22 +240,73 @@ pub fn run_with(page: Page, link: &str) -> Result<()> {
                 let l = link.clone();
                 move || l.follow()
             });
-            Ok(Box::new(App {
-                page,
+            let mut app = App {
+                page: place.page,
                 link,
                 share: Default::default(),
-                using,
+                using: Default::default(),
                 settings: Default::default(),
                 choose: None,
-            }))
+                size: place.size,
+                #[cfg(windows)]
+                focused: false,
+            };
+            app.show(&what);
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| anyhow::anyhow!("the window cannot be opened: {e}"))
 }
 
+/// A few hundred rectangles and letters need no fast graphics card and no
+/// large buffers on it.
+#[cfg(windows)]
+fn little_memory() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{SurfaceConfig, WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+    let mut new = WgpuSetupCreateNew::without_display_handle();
+    new.instance_descriptor.backends = wgpu::Backends::DX12;
+    new.power_preference = wgpu::PowerPreference::LowPower;
+    let usual = new.device_descriptor.clone();
+    new.device_descriptor = Arc::new(move |a| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..usual(a) });
+    WgpuConfiguration { surface: SurfaceConfig::LOW_LATENCY, wgpu_setup: WgpuSetup::CreateNew(new), ..Default::default() }
+}
+
 impl eframe::App for App {
+    /// Runs also while the window is minimised. It then ends, and the icon
+    /// next to the clock stays, unless something here would be lost.
+    #[cfg(windows)]
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let (small, focused) = ctx.input(|i| (i.viewport().minimized == Some(true), i.viewport().focused == Some(true)));
+        if small && !self.unfinished() && crate::background::has_icon() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if focused && !self.focused
+            && let Some(w) = place::take_wish()
+        {
+            self.show(&w);
+        }
+        self.focused = focused;
+    }
+
+    fn on_exit(&mut self, #[cfg(not(windows))] _: Option<&eframe::glow::Context>) {
+        place::Place { page: self.page, size: self.size }.save();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let snap = lock(&self.link.snap).clone();
+        let area = ui.ctx().input(|i| i.viewport().inner_rect);
+        if let Some(r) = area.filter(|r| r.is_positive() && r.width() > 100.0) {
+            self.size = Some((r.width(), r.height()));
+        }
+        if snap.ready && snap.config.role == Role::None {
+            egui::CentralPanel::default().frame(style::page(ui)).show(ui, |ui| role::choose(ui, &self.link));
+            self.notes(&ui.ctx().clone());
+            return;
+        }
+        // A page that this computer does not have.
+        if snap.ready && !Self::has(&snap, self.page) {
+            self.page = if snap.config.role == Role::Client { Page::Use } else { Page::Share };
+        }
         egui::Panel::left("pages").resizable(false).exact_size(196.0).frame(style::side(ui)).show(ui, |ui| self.pages(ui, &snap));
         egui::CentralPanel::default().frame(style::page(ui)).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -274,6 +341,37 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// `what` as for [`run`]. A link is only put into the box for it:
+    /// connecting stays a decision of the user, because any web page can open
+    /// such a link.
+    fn show(&mut self, what: &str) {
+        match what {
+            "" => {}
+            "share" => self.page = Page::Share,
+            "jobs" => self.page = Page::Jobs,
+            link => {
+                self.page = Page::Use;
+                self.using = using::State::with(link);
+            }
+        }
+    }
+
+    /// Something was typed, chosen or is being sent.
+    #[cfg(windows)]
+    fn unfinished(&self) -> bool {
+        self.choose.is_some() || self.using.unfinished() || self.settings.unfinished() || !lock(&self.link.busy).is_empty()
+    }
+
+    /// A server shares, a client uses. A server that already uses another
+    /// computer's printers keeps the page for them.
+    fn has(snap: &Snap, page: Page) -> bool {
+        match page {
+            Page::Share => snap.config.role == Role::Server,
+            Page::Use => snap.config.role == Role::Client || !snap.hosts.is_empty(),
+            Page::Jobs | Page::Settings => true,
+        }
+    }
+
     fn pages(&mut self, ui: &mut egui::Ui, snap: &Snap) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -289,7 +387,7 @@ impl App {
             (Page::Jobs, t("Kerja cetak", "Print jobs"), active),
             (Page::Settings, t("Tetapan", "Settings"), 0),
         ] {
-            if style::page_button(ui, self.page == page, name, n).clicked() {
+            if Self::has(snap, page) && style::page_button(ui, self.page == page, name, n).clicked() {
                 self.page = page;
             }
         }
@@ -314,13 +412,14 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(error).small().weak()).wrap());
             }
             ui.label(RichText::new(snap.config.device_name.as_str()).small().strong());
+            ui.label(RichText::new(role::name(snap.config.role)).small().weak());
         });
     }
 
     /// A file dropped on the window is printed.
     fn dropped(&mut self, ctx: &egui::Context, snap: &Snap) {
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
-        if let Some(f) = files.into_iter().next() {
+        if let Some(f) = files.into_iter().next().filter(|_| Self::has(snap, Page::Use)) {
             self.page = Page::Use;
             let printers: Vec<_> = snap.hosts.iter().flat_map(|h| h.printers.iter().map(move |p| (h, p))).collect();
             match printers[..] {

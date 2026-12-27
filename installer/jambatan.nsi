@@ -46,6 +46,8 @@ LangString D_FIREWALL ${LANG_ENGLISH} "Lets devices on the same network connect 
 LangString D_FIREWALL ${LANG_MALAY} "Peranti di rangkaian yang sama boleh menyambung terus, tidak kira rangkaian mana komputer ini berada."
 LangString NEEDS64 ${LANG_ENGLISH} "Jambatan needs 64-bit Windows 10 or later."
 LangString NEEDS64 ${LANG_MALAY} "Jambatan memerlukan Windows 10 64-bit atau lebih baharu."
+LangString NOSERVICE ${LANG_ENGLISH} "The Windows service could not be started, so Jambatan only works while you are logged in. Open Settings in Jambatan to try again."
+LangString NOSERVICE ${LANG_MALAY} "Servis Windows tidak dapat dimulakan, jadi Jambatan hanya berfungsi semasa anda log masuk. Buka Tetapan dalam Jambatan untuk cuba lagi."
 LangString KEEPDATA ${LANG_ENGLISH} "Also delete the settings, allowed devices and print history?"
 LangString KEEPDATA ${LANG_MALAY} "Padam juga tetapan, peranti yang dibenarkan dan sejarah cetakan?"
 
@@ -109,19 +111,11 @@ Section "$(FIREWALL)" S_FIREWALL
 SectionEnd
 
 Section "$(SERVICE)" S_SERVICE
-  nsExec::Exec '"$SYSDIR\sc.exe" delete Jambatan'
+  nsExec::ExecToLog '"$INSTDIR\jambatan.exe" install-service'
   Pop $0
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" create Jambatan binPath= "\"$INSTDIR\jambatan.exe\" service" start= auto DisplayName= "Jambatan"'
-  Pop $0
-  nsExec::Exec '"$SYSDIR\sc.exe" description Jambatan "Shares this computer$\'s printers with allowed devices."'
-  Pop $1
-  ; Started again after 5, 10 and 30 seconds, also when it ends with an error.
-  nsExec::Exec '"$SYSDIR\sc.exe" failure Jambatan reset= 86400 actions= restart/5000/restart/10000/restart/30000'
-  Pop $1
-  nsExec::Exec '"$SYSDIR\sc.exe" failureflag Jambatan 1'
-  Pop $1
-  nsExec::ExecToLog '"$SYSDIR\sc.exe" start Jambatan'
-  Pop $1
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION "$(NOSERVICE)" /SD IDOK
+  ${EndIf}
 SectionEnd
 
 Section -Clean

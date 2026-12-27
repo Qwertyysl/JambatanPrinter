@@ -11,6 +11,13 @@ function Jambatan {
     Get-Content "$out\cli-err.txt" | ForEach-Object { Write-Host "  $_" }
     Get-Content "$out\cli.txt" -Raw
 }
+function Api($method, $p) {
+    $token = Get-Content "$env:ProgramData\Jambatan\local-token" -Raw
+    $r = Invoke-RestMethod "http://127.0.0.1:47632/api/$method" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body (ConvertTo-Json $p -Compress -Depth 9) -TimeoutSec 170
+    if ($r.error) { Write-Host "  $method`: $($r.error)" }
+    $r.ok
+}
+function Processes($kind) { @(Get-CimInstance Win32_Process -Filter "Name='jambatan.exe'" | Where-Object { $_.CommandLine -match $kind }) }
 function Wait-Until($seconds, $test) { for ($i = 0; $i -lt $seconds; $i++) { if (& $test) { return $true }; Start-Sleep 1 }; $false }
 
 Set-Service Spooler -StartupType Automatic; Start-Service Spooler
@@ -29,7 +36,12 @@ Start-Process (Resolve-Path 'dist\Jambatan-Setup.exe') -ArgumentList '/S' -Wait
 Check 'service runs' (Wait-Until 20 { (Get-Service Jambatan -ErrorAction SilentlyContinue).Status -eq 'Running' })
 $rule = Get-NetFirewallRule -DisplayName Jambatan -ErrorAction SilentlyContinue
 Check 'firewall rule for every kind of network' ($rule -and "$($rule.Profile)" -in 'Any', 'Domain, Private, Public')
-Check 'answers' (Wait-Until 20 { (Jambatan status) -match '"is_host": true' })
+Check 'service starts with the computer' ((sc.exe qc Jambatan) -match 'AUTO_START')
+Check 'icon starts with the user' ((Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').Jambatan -match 'background')
+Check 'shares nothing before anyone chose' (Wait-Until 20 { (Jambatan status) -match '"is_host": false' })
+Api 'settings.set' @{ role = 'server' }
+Check 'answers as a server' (Wait-Until 20 { (Jambatan status) -match '"is_host": true' })
+Check 'knows its printers' (Wait-Until 20 { (Api 'host.printers' | Where-Object name -eq 'Kaunter PS').caps.media.Count -gt 0 })
 $id = (Jambatan status | ConvertFrom-Json).id
 Jambatan call host.printers | Set-Content "$out\printers.json"
 $printers = Get-Content "$out\printers.json" -Raw | ConvertFrom-Json
@@ -66,34 +78,23 @@ Check 'the driver made output' ((Test-Path "$out\real.ps") -and (Get-Item "$out\
 
 '==== this computer uses the printer of another one'
 "Windows $([Environment]::OSVersion.Version), Add-Printer: $((Get-Command Add-Printer).Parameters.Keys -join ' ')"
-$token = Get-Content "$env:ProgramData\Jambatan\local-token" -Raw
-function Api($method, $p) {
-    $r = Invoke-RestMethod "http://127.0.0.1:47632/api/$method" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body (ConvertTo-Json $p -Compress -Depth 9) -TimeoutSec 170
-    if ($r.error) { Write-Host "  $method`: $($r.error)" }
-    , $r.ok
-}
 $i = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'target\debug\examples\node.exe'))
 $i.ArgumentList.Add("$out\office"); $i.ArgumentList.Add('Office PC'); $i.ArgumentList.Add('host')
 $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.UseShellExecute = $false
 $office = [Diagnostics.Process]::Start($i)
 $office.StandardInput.WriteLine('host.pair_begin')
 $link = ($office.StandardOutput.ReadLine().Substring(2) | ConvertFrom-Json).link
-Api 'client.pair' @{ target = $link } | Out-Null
-$h = $null
-Check 'sees the printers of the other computer' (Wait-Until 30 { $script:h = (Api 'client.hosts')[0]; $h.printers.Count -gt 0 })
-$p = $h.printers | Where-Object { $_.info.name -like '*Colour*' } | Select-Object -First 1
 $clock = [Diagnostics.Stopwatch]::StartNew()
-$q = Api 'queue.add' @{ host_id = $h.id; printer_id = $p.info.id }
-"  added in $([int]$clock.Elapsed.TotalSeconds) s: $($q | ConvertTo-Json -Compress)"
+Api 'queue.connect' @{ target = $link } | Out-Null
+Check 'printers of the other computer are added by themselves' (Wait-Until 90 { @(Api 'queue.list').Count -ge 2 })
+"  after $([int]$clock.Elapsed.TotalSeconds) s; refused: $(Api 'queue.refused' | ConvertTo-Json -Compress)"
+$q = Api 'queue.list' | Where-Object os_name -like '*Colour*'
 Get-Printer | Format-Table Name, DriverName, PortName, Shared
-$there = [bool](Get-Printer -Name $q.os_name -ErrorAction SilentlyContinue)
-Check 'the printer is on the list of Windows' $there
-if ($there) {
+if (Get-Printer -Name $q.os_name -ErrorAction SilentlyContinue) {
     'Hello from an ordinary program' | Out-Printer -Name $q.os_name
     Check 'an ordinary program prints on the other computer' (Wait-Until 60 { (Get-ChildItem "$out\office\paper" -ErrorAction SilentlyContinue).Count -ge 1 })
-    Get-ChildItem "$out\office\paper" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "  $($_.Name) $($_.Length)" }
-    Start-Sleep 7
-    Check 'it is not shared onwards' (-not ((Api 'host.printers') | Where-Object { $_.info.name -eq $q.os_name -and $_.shareable }))
+    $again = Api 'host.printers' | Where-Object name -eq $q.os_name
+    Check 'it is known and not shared onwards' ($again -and -not $again.shareable)
 }
 
 '==== the service is killed'
@@ -113,9 +114,19 @@ Without-Wmi {
     Check 'reads the printers without WMI' (Wait-Until 15 { (Jambatan call host.printers) -match 'Kaunter PS' })
 }
 
+'==== nothing to do'
+Start-Process $exe -ArgumentList 'background'
+Check 'no process with drivers stays' (Wait-Until 90 { (Processes ' driver ').Count -eq 0 })
+Start-Sleep 30
+Check 'and none was started since' ((Processes ' driver ').Count -eq 0)
+Get-Process jambatan | Format-Table Id, SessionId, @{ n = 'MB'; e = { [math]::Round($_.WorkingSet64 / 1MB, 1) } }, @{ n = 'private MB'; e = { [math]::Round($_.PrivateMemorySize64 / 1MB, 1) } }, CPU, Threads
+
 '==== window'
 Start-Process $exe
 Start-Sleep 12
+Start-Process $exe
+Start-Sleep 3
+Check 'only one window' (@(Get-Process jambatan | Where-Object MainWindowTitle -eq 'Jambatan').Count -eq 1)
 Check 'the window belongs to the same computer' ((Jambatan status | ConvertFrom-Json).id -eq $id)
 Check 'the problem report tells about the printers' ((Jambatan call problems) -match 'Kaunter PS')
 Check 'window is open' ([bool](Get-Process jambatan -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'Jambatan'))
@@ -127,6 +138,30 @@ try {
     [Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size)
     $m.Save("$out\window.png")
 } catch { "no picture: $_" }
+Add-Type -Namespace W -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);'
+$w = Get-Process jambatan | Where-Object MainWindowTitle -eq 'Jambatan'
+[W.User]::ShowWindow($w.MainWindowHandle, 6) | Out-Null
+Check 'minimised, the window ends' ($w.WaitForExit(10000))
+Check 'and the icon stays' ((Processes ' background').Count -eq 1)
+Start-Process $exe
+Check 'it opens again' (Wait-Until 15 { [bool](Get-Process jambatan | Where-Object MainWindowTitle -eq 'Jambatan') })
+
+'==== installed again, as an update of a version without the choice'
+$c = Get-Content "$env:ProgramData\Jambatan\config.json" -Raw | ConvertFrom-Json
+Stop-Service Jambatan
+$c.PSObject.Properties.Remove('role'); $c | ConvertTo-Json -Depth 9 | Set-Content "$env:ProgramData\Jambatan\config.json"
+$hold = Get-Service Jambatan; $hold.ServiceHandle | Out-Null
+Start-Process (Resolve-Path 'dist\Jambatan-Setup.exe') -ArgumentList '/S' -Wait
+Check 'still a server, and the same one' (Wait-Until 20 { $n = Jambatan status | ConvertFrom-Json; $n.is_host -and $n.id -eq $id })
+$hold.Dispose()
+
+'==== as a client'
+Api 'settings.set' @{ role = 'client' }
+Check 'shares nothing' (Wait-Until 20 { (Jambatan status) -match '"is_host": false' })
+if ($q) {
+    'Hello from a client' | Out-Printer -Name $q.os_name
+    Check 'and prints on the other computer' (Wait-Until 60 { (Get-ChildItem "$out\office\paper").Count -ge 2 })
+}
 
 '==== log of the service'
 Get-Content "$env:ProgramData\Jambatan\jambatan.log" -Tail 40

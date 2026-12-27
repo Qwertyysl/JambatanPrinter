@@ -20,6 +20,11 @@ pub struct State {
 }
 
 impl State {
+    #[cfg(windows)]
+    pub fn unfinished(&self) -> bool {
+        !self.address.is_empty() || self.file.is_some()
+    }
+
     pub fn with(link: &str) -> Self {
         Self { address: if link.starts_with("jambatan://") { link.into() } else { String::new() }, ..Default::default() }
     }
@@ -47,7 +52,7 @@ pub fn show(ui: &mut Ui, link: &Link, snap: &Snap, state: &mut State, choose: &m
                     ui.label(RichText::new(if n.name.is_empty() { t("Komputer", "Computer") } else { &n.name }).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if style::primary(ui, t("Sambung", "Connect")).clicked() {
-                            link.call("client.pair", json!({ "target": n.id }));
+                            link.call("queue.connect", json!({ "target": n.id }));
                         }
                     });
                 });
@@ -60,6 +65,15 @@ pub fn show(ui: &mut Ui, link: &Link, snap: &Snap, state: &mut State, choose: &m
     for h in &snap.hosts {
         style::row(ui, |ui| host(ui, link, snap, h, state, choose));
     }
+    if snap.hosts.is_empty() && !snap.nearby.iter().any(|n| !n.known) {
+        style::section(ui, t("Dijumpai berdekatan", "Found nearby"));
+        style::row(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(t("Mencari komputer Server di rangkaian ini…", "Looking for a Server on this network…"));
+            });
+        });
+    }
     style::section(ui, t("Sambung dengan pautan", "Connect with a link"));
     style::row(ui, |ui| {
         ui.label(t(
@@ -71,7 +85,7 @@ pub fn show(ui: &mut Ui, link: &Link, snap: &Snap, state: &mut State, choose: &m
             let ok = !state.address.trim().is_empty();
             if ui.add_enabled(ok, egui::Button::new(t("Sambung", "Connect"))).clicked() {
                 let a = std::mem::take(&mut state.address);
-                link.call_then("client.pair", json!({ "target": a.trim() }), t("Sedang menyambung…", "Connecting…"));
+                link.call_then("queue.connect", json!({ "target": a.trim() }), t("Sedang menyambung…", "Connecting…"));
             }
         });
     });
@@ -114,7 +128,7 @@ fn host(ui: &mut Ui, link: &Link, snap: &Snap, h: &HostStatus, state: &mut State
                 link.call("client.remove_host", json!({ "id": h.id }));
             }
             if matches!(h.link, Way::Denied | Way::Removed) && ui.button(t("Minta lagi", "Ask again")).clicked() {
-                link.call("client.pair", json!({ "target": h.id }));
+                link.call("queue.connect", json!({ "target": h.id }));
             }
         });
     });
@@ -165,6 +179,9 @@ fn printer(ui: &mut Ui, link: &Link, snap: &Snap, h: &HostStatus, p: &SharedPrin
                     .clicked()
                 {
                     link.call_then("queue.add", args, t("Printer ditambah. Cetak dari mana-mana program.", "Printer added. Print from any program."));
+                }
+                if let Some(e) = snap.refused.get(&jambatan_agent::key(&h.id, &p.info.id)) {
+                    ui.add(egui::Label::new(RichText::new(format!("{} {e}", t("Windows tidak menerima printer ini:", "The system did not accept this printer:"))).color(style::BAD)).wrap());
                 }
             }
         }

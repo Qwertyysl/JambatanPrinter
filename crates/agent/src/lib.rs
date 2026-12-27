@@ -11,10 +11,10 @@ mod os;
 
 use anyhow::{Context, Result, ensure};
 use jambatan_core::{DocFormat, MediaSize, store};
-use jambatan_node::{NewJob, Node};
+use jambatan_node::{Link, NewJob, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -58,8 +58,14 @@ pub(crate) struct Inner {
     dir: PathBuf,
     queues: Mutex<Vec<Queue>>,
     raw: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
+    /// Hosts whose printers are added as soon as they are known, because the
+    /// user connected to them for that.
+    wanted: Mutex<HashSet<String>>,
+    /// Printers that the system did not accept, and why.
+    refused: Mutex<HashMap<String, String>>,
     /// Jobs that were announced but whose document has not arrived yet.
     pub open: Mutex<HashMap<i32, ipp_server::OpenJob>>,
+    wake: tokio::sync::Notify,
     pub token: String,
     pub started: std::time::Instant,
 }
@@ -68,7 +74,8 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn key(host: &str, printer: &str) -> String {
+/// Of a printer that is or could be added here.
+pub fn key(host: &str, printer: &str) -> String {
     blake3::hash(format!("{host}/{printer}").as_bytes()).to_hex()[..16].to_string()
 }
 
@@ -89,7 +96,7 @@ impl Agent {
     /// `dir` is the node's folder. The token for the local interface is kept
     /// there too.
     pub fn new(node: Node, dir: PathBuf) -> Result<Self> {
-        let queues = store::read_json(&dir.join("queues.json"))?.unwrap_or_default();
+        let queues: Vec<Queue> = store::read_json(&dir.join("queues.json"))?.unwrap_or_default();
         let file = dir.join("local-token");
         let token = match std::fs::read_to_string(&file) {
             Ok(t) if t.len() == 64 => t,
@@ -99,12 +106,16 @@ impl Agent {
                 t
             }
         };
+        node.set_borrowed(queues.iter().map(|q| q.os_name.clone()).collect());
         Ok(Self(Arc::new(Inner {
             node,
             dir,
             queues: Mutex::new(queues),
             raw: Mutex::default(),
+            wanted: Mutex::default(),
+            refused: Mutex::default(),
             open: Mutex::default(),
+            wake: tokio::sync::Notify::new(),
             token,
             started: std::time::Instant::now(),
         })))
@@ -116,7 +127,10 @@ impl Agent {
         for q in lock(&self.0.queues).clone() {
             self.0.listen_raw(&q);
         }
-        http::serve(self.clone(), listener).await
+        tokio::select! {
+            r = http::serve(self.clone(), listener) => r,
+            _ = self.0.add_wanted() => unreachable!("never ends"),
+        }
     }
 
     pub fn node(&self) -> &Node {
@@ -143,6 +157,16 @@ impl Agent {
                 let sizes = p.get("sizes").filter(|s| !s.is_null()).map(|s| serde_json::from_value(s.clone())).transpose()?;
                 serde_json::to_value(n.refresh(p["key"].as_str().context("wrong arguments")?, sizes).await?)?
             }
+            // Like `client.pair`, and puts the printers on this computer's list.
+            "queue.connect" => {
+                let r = n.node.call("client.pair", p).await?;
+                lock(&n.refused).clear();
+                lock(&n.wanted).insert(r["id"].as_str().context("wrong answer")?.to_string());
+                n.wake.notify_one();
+                r
+            }
+            // By address: what the system said when it did not accept a printer.
+            "queue.refused" => json!(*lock(&n.refused)),
             "queue.add" => serde_json::to_value(n.add(serde_json::from_value(p)?).await?)?,
             "queue.remove" => {
                 n.remove(p["key"].as_str().context("wrong arguments")?).await?;
@@ -191,10 +215,53 @@ impl Inner {
     fn save(&self, change: impl FnOnce(&mut Vec<Queue>)) -> Result<()> {
         let mut q = lock(&self.queues);
         change(&mut q);
+        self.node.set_borrowed(q.iter().map(|q| q.os_name.clone()).collect());
         store::write_json(&self.dir.join("queues.json"), &*q)
     }
 
+    async fn add_wanted(self: &Arc<Self>) {
+        let mut changes = self.node.revision();
+        loop {
+            tokio::select! {
+                _ = changes.changed() => {}
+                _ = self.wake.notified() => {}
+            }
+            let wanted = lock(&self.wanted).clone();
+            for h in self.node.hosts() {
+                if !wanted.contains(&h.id) || h.link != Link::Online || h.printers.is_empty() {
+                    continue;
+                }
+                // The host may still be asking a driver what its printer can do.
+                if h.printers.iter().all(|p| !p.caps.media.is_empty()) {
+                    lock(&self.wanted).remove(&h.id);
+                }
+                for p in h.printers {
+                    let key = key(&h.id, &p.info.id);
+                    if p.caps.media.is_empty() || self.queue(&key).is_some() || lock(&self.refused).contains_key(&key) {
+                        continue;
+                    }
+                    let a = Add { host_id: h.id.clone(), printer_id: p.info.id, name: String::new(), driver: None };
+                    if let Err(e) = self.add(a).await {
+                        tracing::warn!("{} was not added to this computer: {e:#}", p.info.name);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adds a printer to the system and remembers what went wrong.
     async fn add(self: &Arc<Self>, a: Add) -> Result<Queue> {
+        let key = key(&a.host_id, &a.printer_id);
+        let result = self.try_add(a).await;
+        match &result {
+            Ok(_) => drop(lock(&self.refused).remove(&key)),
+            Err(e) => drop(lock(&self.refused).insert(key, format!("{e:#}"))),
+        }
+        self.node.touch();
+        result
+    }
+
+    async fn try_add(self: &Arc<Self>, a: Add) -> Result<Queue> {
         let hosts = self.node.hosts();
         let host = hosts.iter().find(|h| h.id == a.host_id).context("this computer is not in the list")?;
         let printer = host.printers.iter().find(|p| p.info.id == a.printer_id).context("this printer is no longer shared")?;

@@ -52,6 +52,13 @@ pub trait Backend: Send + Sync {
         Ok(false)
     }
 
+    /// Calls `changed` whenever the system says that something about the
+    /// printers is different. Returns false if the system does not tell, so
+    /// that it has to be asked.
+    fn watch(&self, _changed: Box<dyn Fn() + Send>) -> bool {
+        false
+    }
+
     /// Opens the driver's own settings window and returns what was chosen, or
     /// `None` if it was closed without saving. `parent` is a window handle.
     fn edit_settings(&self, _printer: &str, _start: Option<&[u8]>, _parent: isize) -> Result<Option<Vec<u8>>> {
@@ -111,6 +118,17 @@ pub enum SpoolState {
 /// A stable identifier for a printer, derived from its system name.
 pub fn printer_id(name: &str) -> String {
     blake3::hash(name.as_bytes()).to_hex()[..32].to_string()
+}
+
+/// [`Backend::watch`] for the printers of this system. No driver takes part.
+pub fn watch_system(changed: Box<dyn Fn() + Send>) -> bool {
+    #[cfg(windows)]
+    return windows::watch(changed);
+    #[cfg(unix)]
+    {
+        drop(changed);
+        false
+    }
 }
 
 /// The backend for the system this program runs on.

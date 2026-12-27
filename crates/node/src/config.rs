@@ -16,11 +16,27 @@ pub enum Internet {
     Off,
 }
 
+/// What a desktop computer is for. Chosen by its user before anything else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Role {
+    /// Not chosen yet; shares nothing.
+    #[default]
+    None,
+    /// Shares its printers.
+    Server,
+    /// Uses the printers of a server.
+    Client,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// Shown to other devices.
     pub device_name: String,
+    /// Read by the program around the node, which leaves out the printers of
+    /// a computer that is not a server.
+    pub role: Role,
     pub internet: Internet,
     pub relay_url: String,
     pub relay_token: String,
@@ -46,6 +62,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             device_name: String::new(),
+            role: Role::None,
             internet: Internet::Public,
             relay_url: String::new(),
             relay_token: String::new(),

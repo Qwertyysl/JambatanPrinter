@@ -8,10 +8,11 @@ mod provider;
 
 use crate::ticket;
 use crate::{Backend, PrintOutcome, PrintRequest, SpoolState};
-use ::windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, GetLastError, HWND, POINT};
+use ::windows::Win32::Foundation::{ERROR_INVALID_PARAMETER, GetLastError, HANDLE, HWND, POINT, WAIT_OBJECT_0};
 use ::windows::Win32::Graphics::Gdi::*;
 use ::windows::Win32::Graphics::Printing::*;
 use ::windows::Win32::Storage::Xps::*;
+use ::windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use ::windows::core::{PCWSTR, PWSTR};
 use anyhow::{Context, Result, bail, ensure};
 use devmode::DevMode;
@@ -20,6 +21,7 @@ use jambatan_core::*;
 use provider::Provider;
 use std::io::Read;
 use std::path::PathBuf;
+use std::time::Duration;
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().filter(|c| *c != 0).chain([0]).collect()
@@ -81,6 +83,13 @@ impl Printer {
                 .context("cannot open the printer")?;
         }
         Ok(Self { handle, name, port: vec![0] })
+    }
+
+    /// The print server of this computer.
+    fn server() -> Result<Self> {
+        let mut handle = PRINTER_HANDLE::default();
+        unsafe { OpenPrinterW(PCWSTR::null(), &mut handle, None) }.context("cannot reach the print spooler")?;
+        Ok(Self { handle, name: vec![0], port: vec![0] })
     }
 
     fn info<T>(&self, read: impl FnOnce(&PRINTER_INFO_2W) -> T) -> Result<T> {
@@ -529,12 +538,51 @@ impl Backend for WindowsBackend {
         Ok(true)
     }
 
+    fn watch(&self, changed: Box<dyn Fn() + Send>) -> bool {
+        watch(changed)
+    }
+
     fn edit_settings(&self, printer: &str, start: Option<&[u8]>, parent: isize) -> Result<Option<Vec<u8>>> {
         let p = Printer::open(printer)?;
         let own = p.driver_default()?;
         let start = start.and_then(DevMode::from_bytes).filter(|d| d.same_driver(&own)).unwrap_or(own);
         let hwnd = HWND(parent as *mut _);
         Ok(p.document_properties(Some(&start), Some(hwnd))?.map(|d| d.to_bytes()))
+    }
+}
+
+/// The spooler tells about new, removed and changed printers and about jobs.
+pub(crate) fn watch(changed: Box<dyn Fn() + Send>) -> bool {
+    let wait = move || {
+        loop {
+            if let Err(e) = watch_spooler(&*changed) {
+                tracing::warn!("the print spooler stopped telling about changes: {e:#}");
+            }
+            std::thread::sleep(Duration::from_secs(10));
+            // Whatever happened in between.
+            changed();
+        }
+    };
+    std::thread::Builder::new().name("spooler".into()).stack_size(128 << 10).spawn(wait).is_ok()
+}
+
+fn watch_spooler(changed: &dyn Fn()) -> Result<()> {
+    struct Watch(HANDLE);
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            let _ = unsafe { FindClosePrinterChangeNotification(self.0) };
+        }
+    }
+    // No name: the print server of this computer, with all its printers.
+    let server = Printer::server()?;
+    let what = PRINTER_CHANGE_PRINTER | PRINTER_CHANGE_ADD_JOB | PRINTER_CHANGE_SET_JOB | PRINTER_CHANGE_DELETE_JOB;
+    let watch = unsafe { FindFirstPrinterChangeNotification(server.handle, what, 0, None) };
+    ensure!(!watch.is_invalid(), last_error("cannot watch"));
+    let watch = Watch(watch);
+    loop {
+        ensure!(unsafe { WaitForSingleObject(watch.0, INFINITE) } == WAIT_OBJECT_0, last_error("cannot wait"));
+        ensure!(unsafe { FindNextPrinterChangeNotification(watch.0, None, None, None) }.as_bool(), last_error("no further changes"));
+        changed();
     }
 }
 

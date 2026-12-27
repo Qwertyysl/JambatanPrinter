@@ -4,6 +4,7 @@
 //! * `background`: the icon next to the clock; shares and prints while the
 //!   window is closed, unless the Windows service does that already
 //! * `service`: started by Windows, works before anyone logs in
+//! * `install-service`: makes that service, for the installer
 //! * `serve`: the same in a console, for Linux and for looking at the log
 //! * `driver`: started by the above to ask printer drivers
 //! * `print`, `printers`, `status`: for scripts
@@ -28,12 +29,14 @@ fn main() -> std::process::ExitCode {
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
     let result = match args[..] {
-        [] => ui::run(ui::Page::Share),
-        ["window", page] => ui::run(ui::Page::named(page)),
-        ["open", link] => ui::run_with(ui::Page::Use, link),
+        [] | ["window"] => ui::run(""),
+        // A page, or a link from another computer.
+        ["window" | "open", what] => ui::run(what),
         ["background"] => background::run(),
         #[cfg(windows)]
         ["service"] => service::run(),
+        #[cfg(windows)]
+        ["install-service"] => service::install(),
         ["serve"] => server::run_in_console(),
         ["driver", dir, whose] => {
             server::answer_for_drivers(dir.as_ref(), whose == "service");

@@ -10,6 +10,12 @@ use {jambatan_engine::Backend, jambatan_node::Hosted};
 use serde_json::json;
 use std::time::Duration;
 
+/// Whether the icon next to the clock is there, so that the window may go.
+#[cfg(windows)]
+pub fn has_icon() -> bool {
+    std::fs::File::open(user_dir().join("background.lock")).is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
 /// Makes sure that the running part runs, and returns the way to it.
 pub fn ensure() -> Result<Api> {
     if let Some(a) = Api::find() {
@@ -70,12 +76,12 @@ fn server_when_needed() {
         // Windows starts a service that crashed again within 30 seconds.
         let absent = missing > if service_installed() { 9 } else { 0 };
         if absent && Api::find().is_none() {
-            let until_service = async {
+            let until_service = async || {
                 while !service_at_work() {
                     tokio::time::sleep(Duration::from_secs(3)).await;
                 }
             };
-            let r = server::block_on(server::serve(user_dir(), false, until_service));
+            let r = server::serve(&user_dir(), false, until_service);
             if let Err(e) = r {
                 tracing::warn!("{e:#}");
             }
@@ -176,23 +182,24 @@ mod tray {
         let png = image::load_from_memory(include_bytes!("../assets/icon.png"))?.to_rgba8();
         let small = image::imageops::resize(&png, 32, 32, image::imageops::FilterType::Lanczos3);
         let menu = Menu::new();
-        let open = MenuItem::with_id("share", t("Buka Jambatan", "Open Jambatan"), true, None);
+        let open = MenuItem::with_id("open", t("Buka Jambatan", "Open Jambatan"), true, None);
         let jobs = MenuItem::with_id("jobs", t("Kerja cetak", "Print jobs"), true, None);
         let quit = MenuItem::with_id("quit", t("Keluar", "Quit"), true, None);
         menu.append_items(&[&open, &jobs, &PredefinedMenuItem::separator(), &quit])?;
         let _icon = TrayIconBuilder::new()
-            .with_tooltip(t("Jambatan – printer dikongsi", "Jambatan – sharing printers"))
+            .with_tooltip("Jambatan")
             .with_icon(Icon::from_rgba(small.into_raw(), 32, 32)?)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .build()?;
         MenuEvent::set_event_handler(Some(Arc::new(|e: MenuEvent| match e.id.0.as_str() {
             "quit" => std::process::exit(0),
+            "open" => crate::ui::bring_back(),
             page => drop(start_program("window", Some(page))),
         })));
         TrayIconEvent::set_event_handler(Some(|e| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
-                let _ = start_program("window", Some("share"));
+                crate::ui::bring_back();
             }
         }));
         let mut m = MSG::default();

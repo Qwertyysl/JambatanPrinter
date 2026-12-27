@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{Notify, broadcast, watch};
+use tokio::sync::{Notify, Semaphore, broadcast, watch};
 
 const JOBS: &str = "jobs";
 const PAIRING_TIME: Duration = Duration::from_secs(600);
@@ -147,9 +147,32 @@ fn shareable(p: &PrinterInfo) -> bool {
     !matches!(p.connection.as_str(), "file" | "local")
 }
 
+/// One driver after the other, so that one process is enough. Only when a
+/// driver takes long do others go on beside it, up to three.
+#[derive(Clone)]
+struct Turns {
+    few: Arc<Semaphore>,
+    one: Arc<Semaphore>,
+}
+
+impl Turns {
+    async fn wait(self) -> impl Send {
+        let few = self.few.acquire_owned().await;
+        let one = tokio::time::timeout(Duration::from_secs(2), self.one.acquire_owned()).await;
+        (few, one)
+    }
+}
+
 async fn watch_printers(n: Arc<Inner>) {
-    // A few drivers at a time.
-    let turns = Arc::new(tokio::sync::Semaphore::new(3));
+    let turns = Turns { few: Arc::new(Semaphore::new(3)), one: Arc::new(Semaphore::new(1)) };
+    let told = n.backend.as_ref().is_some_and(|b| {
+        let n = Arc::downgrade(&n);
+        b.watch(Box::new(move || {
+            if let Some(n) = n.upgrade() {
+                n.host.refresh.notify_one();
+            }
+        }))
+    });
     loop {
         let problem = match list_printers(&n, &turns).await {
             Ok(()) => String::new(),
@@ -164,18 +187,32 @@ async fn watch_printers(n: Arc<Inner>) {
             n.touch();
         }
         kick_all(&n);
+        // Every look at the printers wakes the process with the drivers, so a
+        // system that tells about changes is left alone.
+        let active = lock(&n.host.jobs).values().any(|j| matches!(j.state, JobState::Queued | JobState::Printing));
+        let mut pause = Duration::from_secs(if told && !active { 300 } else { 5 });
+        for p in lock(&n.host.problems).values() {
+            pause = pause.min(p.until.saturating_duration_since(Instant::now()) + Duration::from_secs(1));
+        }
         tokio::select! {
-            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
-            _ = n.host.refresh.notified() => {}
+            _ = tokio::time::sleep(pause) => {}
+            _ = n.host.refresh.notified() => {
+                // Changes come in groups.
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
         }
     }
 }
 
 /// Puts the names on the list at once. What each printer can do follows when
 /// its driver has answered, so that one bad driver does not hide the others.
-async fn list_printers(n: &Arc<Inner>, turns: &Arc<tokio::sync::Semaphore>) -> Result<()> {
+async fn list_printers(n: &Arc<Inner>, turns: &Turns) -> Result<()> {
     let backend = n.backend.clone().context("no printing system")?;
-    let infos = blocking(move || backend.list()).await?;
+    let mut infos = blocking(move || backend.list()).await?;
+    let borrowed = lock(&n.borrowed).clone();
+    for i in infos.iter_mut().filter(|i| borrowed.contains(&i.name)) {
+        i.connection = "local".into();
+    }
     let presets = n.presets.get();
     let changed = {
         let mut now = lock(&n.host.printers);
@@ -201,7 +238,7 @@ async fn list_printers(n: &Arc<Inner>, turns: &Arc<tokio::sync::Semaphore>) -> R
         }
         let (n, turns) = (n.clone(), turns.clone());
         tokio::spawn(async move {
-            let _turn = turns.acquire_owned().await;
+            let _turn = turns.wait().await;
             if let Err(e) = check_printer(&n, &info).await {
                 tracing::warn!(printer = info.name, "cannot read what it can do: {e:#}");
                 let mut all = lock(&n.host.problems);
@@ -782,7 +819,7 @@ async fn housekeeping(n: Arc<Inner>) {
 
 pub async fn accept(n: Arc<Inner>, ep: Endpoint) {
     // Strangers may knock, but not crowd out the others.
-    let strangers = Arc::new(tokio::sync::Semaphore::new(32));
+    let strangers = Arc::new(Semaphore::new(32));
     while let Some(incoming) = ep.accept().await {
         let (n, strangers) = (n.clone(), strangers.clone());
         tokio::spawn(async move {
@@ -793,7 +830,7 @@ pub async fn accept(n: Arc<Inner>, ep: Endpoint) {
     }
 }
 
-async fn serve(n: &Arc<Inner>, incoming: Incoming, strangers: Arc<tokio::sync::Semaphore>) -> Result<()> {
+async fn serve(n: &Arc<Inner>, incoming: Incoming, strangers: Arc<Semaphore>) -> Result<()> {
     let conn = tokio::time::timeout(Duration::from_secs(15), incoming).await.context("handshake took too long")??;
     let id = conn.remote_id().to_string();
     let _seat = match n.device(&id) {
@@ -807,7 +844,7 @@ async fn serve(n: &Arc<Inner>, incoming: Incoming, strangers: Arc<tokio::sync::S
         list.push(conn.clone());
     }
     n.touch();
-    let requests = Arc::new(tokio::sync::Semaphore::new(16));
+    let requests = Arc::new(Semaphore::new(16));
     let opened = Instant::now();
     loop {
         let known = n.device(&id).is_some();

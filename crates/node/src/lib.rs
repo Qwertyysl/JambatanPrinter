@@ -11,7 +11,7 @@ mod wire;
 
 use anyhow::{Context, Result};
 use client::ClientState;
-pub use config::{Config, Device, Internet, Rules};
+pub use config::{Config, Device, Internet, Role, Rules};
 use config::{Host, SavedPreset};
 use host::HostState;
 use iroh::{Endpoint, SecretKey};
@@ -57,6 +57,8 @@ pub(crate) struct Inner {
     pub net_error: Mutex<String>,
     /// Why computers nearby are not found by themselves.
     pub multicast_error: Mutex<String>,
+    /// See [`Node::set_borrowed`].
+    pub borrowed: Mutex<Vec<String>>,
     /// Rebuild the connection to the network.
     pub net_restart: Notify,
     /// Goes up whenever something a person could see has changed.
@@ -165,6 +167,7 @@ impl Node {
             net: watch::Sender::new(None),
             net_error: Mutex::default(),
             multicast_error: Mutex::default(),
+            borrowed: Mutex::default(),
             net_restart: Notify::new(),
             rev: watch::Sender::new(1),
         });
@@ -183,6 +186,17 @@ impl Node {
     /// Changes whenever something visible changed.
     pub fn revision(&self) -> watch::Receiver<u64> {
         self.0.rev.subscribe()
+    }
+
+    /// Names of printers in this system that lead to another computer through
+    /// us. They are never shared onwards.
+    pub fn set_borrowed(&self, names: Vec<String>) {
+        *lock(&self.0.borrowed) = names;
+    }
+
+    /// Makes whoever shows this device look again.
+    pub fn touch(&self) {
+        self.0.touch();
     }
 
     /// The system says that the network is different now.
