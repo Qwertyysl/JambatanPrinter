@@ -407,7 +407,7 @@ impl Offer {
             && !(near(w, untouched.w_um) && near(h, untouched.h_um))
         {
             // The exact size as the driver knows it, if it does.
-            let (w, h) = self.media.iter().find(|m| near(m.1, w) && near(m.2, h)).map_or((w, h), |m| (m.1, m.2));
+            let (w, h) = self.media.iter().find(|m| near(m.1, w) && near(m.2, h)).map_or((whole(w), whole(h)), |m| (m.1, m.2));
             s.media = Some(MediaSize { w_um: w, h_um: h, name: None });
         }
         if pdf {
@@ -449,6 +449,12 @@ pub fn word(v: &IppValue) -> Option<&str> {
     }
 }
 
+/// CUPS cuts sizes down to whole points: 80 mm arrive as 79.72. Undoes that.
+fn whole(um: u32) -> u32 {
+    let up = um.div_ceil(1_000) * 1_000;
+    if up - um < 353 { up } else { um }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,8 +464,9 @@ mod tests {
             id: id.into(),
             name: id.into(),
             group: Default::default(),
-            options: options.iter().map(|o| Choice { id: o.0.into(), name: o.1.into() }).collect(),
+            options: options.iter().map(|o| Choice::new(o.0, o.1)).collect(),
             default: Some(default.into()),
+            ..Default::default()
         };
         Caps {
             features: vec![
@@ -468,8 +475,8 @@ mod tests {
                 feature(f::TRAY, &[("7", "Auto select"), ("1", "Tray 1"), ("2", "Tray 1"), ("3", "紙")], "1"),
             ],
             media: vec![
-                Media { id: "9".into(), name: "A4".into(), w_um: 210_000, h_um: 297_000 },
-                Media { id: "300".into(), name: "Label 62 x 29".into(), w_um: 62_000, h_um: 29_000 },
+                Media { id: "9".into(), name: "A4".into(), w_um: 210_000, h_um: 297_000, blocked: false },
+                Media { id: "300".into(), name: "Label 62 x 29".into(), w_um: 62_000, h_um: 29_000, blocked: false },
             ],
             default_media: Some(MediaSize { w_um: 210_000, h_um: 297_000, name: None }),
             custom_media: Some(CustomMedia { min_w_um: 50_000, max_w_um: 216_000, min_h_um: 20_000, max_h_um: 1_000_000 }),
@@ -506,7 +513,7 @@ mod tests {
     #[test]
     fn choices_come_back_as_the_drivers_own_options() {
         let o = Offer::new(&caps(), &Settings::default());
-        let size = col([("x-dimension", int(8000)), ("y-dimension", int(20000))]);
+        let size = col([("x-dimension", int(7972)), ("y-dimension", int(19967))]);
         let s = o.settings(
             &[
                 a("copies", int(2)),

@@ -28,6 +28,18 @@ fn run(cmd: &str, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// `lp -o` splits its text at blanks, so a typed value must not hold any.
+fn quoted(v: &str) -> String {
+    let mut out = String::new();
+    for c in v.chars() {
+        if !c.is_alphanumeric() && !"._-+".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 fn fetch_ppd(printer: &str) -> Result<String> {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 631));
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
@@ -100,6 +112,11 @@ impl Backend for CupsBackend {
         Ok(ppd(printer)?.caps())
     }
 
+    fn caps_with(&self, printer: &str, settings: &Settings, _preset: Option<&[u8]>) -> Result<Caps> {
+        Self::check_name(printer)?;
+        Ok(ppd(printer)?.caps_with(settings))
+    }
+
     fn print(&self, req: &PrintRequest<'_>) -> Result<PrintOutcome> {
         Self::check_name(req.printer)?;
         req.check_cancelled()?;
@@ -116,8 +133,9 @@ impl Backend for CupsBackend {
             let caps = ppd.caps();
             let (options, refused) = ppd.to_options(&s.features);
             warnings = refused;
+            warnings.extend(ppd.conflicts(s));
             for (k, v) in options {
-                opt(format!("{k}={v}"));
+                opt(format!("{k}={}", quoted(&v)));
             }
             let media = if s.media_from_document {
                 let d = Document::open(req.document, req.format)?;

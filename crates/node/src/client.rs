@@ -527,6 +527,9 @@ impl Inner {
             return;
         }
         i.job.updated_ms = now_ms();
+        if host_has_job(i.job.state) {
+            i.job.settings = std::mem::take(&mut i.job.settings).without_secrets();
+        }
         if let Err(e) = store::write_json(&self.outbox(id).join("item.json"), i) {
             tracing::error!("cannot save job {id}: {e:#}");
         }
@@ -771,7 +774,9 @@ impl Inner {
 
     /// This device's jobs, newest first, with bytes sent so far.
     pub fn my_jobs(&self) -> Vec<(Job, u64)> {
-        let mut v: Vec<_> = lock(&self.client.items).values().map(|i| (i.job.clone(), i.sent)).collect();
+        let mut v: Vec<_> = lock(&self.client.items).values()
+            .map(|i| (Job { settings: i.job.settings.clone().without_secrets(), ..i.job.clone() }, i.sent))
+            .collect();
         v.sort_by_key(|(j, _)| std::cmp::Reverse(j.created_ms));
         v
     }
@@ -824,6 +829,23 @@ impl Inner {
         }
         let conn = self.conn(&job.host_id).context("the host is not connected")?;
         wire::ask(&conn, &Request::Retry { id: id.into() }).await.map(drop)
+    }
+
+    /// What the driver on the host offers next to these settings. Without a
+    /// connection: what it offered last time.
+    pub async fn printer_options(&self, host_id: &str, printer_id: &str, settings: Settings) -> Result<Caps> {
+        if let Some(conn) = self.conn(host_id) {
+            let ask = Request::Options { printer: printer_id.into(), settings: Box::new(settings) };
+            match tokio::time::timeout(Duration::from_secs(10), wire::ask(&conn, &ask)).await {
+                Ok(Ok(Reply::Options { caps })) => return Ok(*caps),
+                Ok(Err(e)) => tracing::debug!("the host did not tell its options: {e:#}"),
+                _ => {}
+            }
+        }
+        let hosts = self.host_list();
+        let host = hosts.iter().find(|h| h.id == host_id).context("no such computer")?;
+        let p = host.printers.iter().find(|p| p.info.id == printer_id).context("this printer is no longer shared")?;
+        Ok(p.caps.clone())
     }
 
     pub async fn my_release(&self, id: &str) -> Result<()> {

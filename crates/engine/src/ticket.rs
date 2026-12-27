@@ -4,7 +4,7 @@
 //! that only this driver has. A small PrintTicket with the user's changes is
 //! merged into the host's own settings by the driver itself.
 
-use jambatan_core::{Choice, Feature, FeatureGroup};
+use jambatan_core::{CUSTOM, Choice, Feature, FeatureGroup, ValueKind, typed_value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -56,19 +56,27 @@ fn children<'a, 'd: 'a>(node: Node<'a, 'd>, name: &'static str) -> impl Iterator
 
 fn property(node: Node, name: &str) -> Option<String> {
     children(node, "Property")
-        .find(|p| p.attribute("name").is_some_and(|n| expand(*p, n) == name))
+        .find(|p| p.attribute("name").is_some_and(|n| local(n) == local(name)))
         .and_then(|p| children(p, "Value").next())
         .and_then(|v| v.text())
         .map(|t| t.trim().to_string())
 }
 
-/// Scored properties with a fixed value. `None` if one needs a parameter
-/// that the user would have to type.
-fn scored<'a, 'd>(option: Node<'a, 'd>) -> Option<Vec<(String, Node<'a, 'd>)>> {
+/// A scored property holds a value or points to a parameter that the user
+/// types.
+enum Scored<'a, 'd> {
+    Value(Node<'a, 'd>),
+    Param(String),
+}
+
+fn scored<'a, 'd>(option: Node<'a, 'd>) -> Option<Vec<(String, Scored<'a, 'd>)>> {
     children(option, "ScoredProperty")
         .map(|p| {
-            let v = children(p, "Value").next()?;
-            Some((expand(p, p.attribute("name")?), v))
+            let name = expand(p, p.attribute("name")?);
+            if let Some(r) = children(p, "ParameterRef").next() {
+                return Some((name, Scored::Param(expand(r, r.attribute("name")?))));
+            }
+            Some((name, Scored::Value(children(p, "Value").next()?)))
         })
         .collect()
 }
@@ -85,7 +93,10 @@ fn option_id(option: Node) -> Option<String> {
             return None;
         }
         for (n, v) in &props {
-            let _ = write!(id, "[{}={}]", local(n), v.text().unwrap_or_default().trim());
+            let _ = match v {
+                Scored::Value(v) => write!(id, "[{}={}]", local(n), v.text().unwrap_or_default().trim()),
+                Scored::Param(p) => write!(id, "[{}=${}]", local(n), local(p)),
+            };
         }
     }
     Some(id)
@@ -109,11 +120,70 @@ fn group(name: &str) -> FeatureGroup {
     }
 }
 
+/// Whether an option can be chosen now, and whether it ever can without
+/// changing the printer itself: (blocked, never).
+fn constrained(option: Node) -> (bool, bool) {
+    let c = option.attribute("constrained").map(local).unwrap_or("None");
+    (c != "None", c.starts_with("Admin") || c == "DeviceSettings")
+}
+
+/// Typed parameters are listed as features with this in front of the name.
+const PARAM: &str = "=";
+
+fn parameter_kind(def: Node) -> Option<(ValueKind, String)> {
+    let get = |n: &str| property(def, n);
+    let num = |n: &str| get(n).and_then(|v| v.parse::<f64>().ok());
+    let ty = property_qname(def, "DataType").map_or_else(|| "string".into(), |t| local(&t).to_string());
+    let kind = match ty.as_str() {
+        "integer" | "int" | "decimal" | "double" | "float" => ValueKind::Number {
+            min: num("psk:MinValue")?,
+            max: num("psk:MaxValue")?,
+            whole: ty.starts_with("int"),
+            unit: get("psk:UnitType").unwrap_or_default(),
+        },
+        "string" => ValueKind::Text {
+            min: num("psk:MinLength").unwrap_or(0.0) as u32,
+            max: num("psk:MaxLength").unwrap_or(255.0) as u32,
+            digits: false,
+            secret: false,
+        },
+        _ => return None,
+    };
+    Some((kind, ty))
+}
+
+/// An option of a feature that DEVMODE handles, which the driver does not
+/// allow now.
+pub struct Refused {
+    /// `psk:` name of the feature.
+    pub feature: String,
+    pub option: String,
+    pub name: String,
+    pub never: bool,
+}
+
+pub fn refused(capabilities: &str) -> anyhow::Result<Vec<Refused>> {
+    let doc = Document::parse(capabilities)?;
+    let mut out = Vec::new();
+    for f in children(doc.root_element(), "Feature") {
+        let Some(feature) = f.attribute("name").map(|n| expand(f, n)) else { continue };
+        for o in children(f, "Option") {
+            let (blocked, never) = constrained(o);
+            if let (true, Some(option)) = (blocked, option_id(o)) {
+                let name = property(o, "psk:DisplayName").unwrap_or_default();
+                out.push(Refused { feature: feature.clone(), option, name, never });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Features that DEVMODE does not cover, with the host's current choice.
 pub fn vendor_features(capabilities: &str, ticket: &str) -> anyhow::Result<Vec<Feature>> {
     let doc = Document::parse(capabilities)?;
     let current = selected(ticket).unwrap_or_default();
     let mut out: Vec<Feature> = Vec::new();
+    let mut params: Vec<String> = Vec::new();
     for f in children(doc.root_element(), "Feature") {
         let Some(name) = f.attribute("name").map(|n| expand(f, n)) else { continue };
         let many = property_qname(f, "SelectionType").is_some_and(|t| t == "psk:PickMany");
@@ -126,8 +196,19 @@ pub fn vendor_features(capabilities: &str, ticket: &str) -> anyhow::Result<Vec<F
             if options.iter().any(|c| c.id == id) {
                 continue;
             }
+            let (blocked, never) = constrained(o);
+            if never && current.get(&name) != Some(&id) {
+                continue; // the printer lacks the part for it
+            }
+            for (_, v) in scored(o).unwrap_or_default() {
+                if let Scored::Param(p) = v
+                    && !params.contains(&p)
+                {
+                    params.push(p);
+                }
+            }
             let shown = property(o, "psk:DisplayName").filter(|n| !n.is_empty());
-            options.push(Choice { name: shown.unwrap_or_else(|| local(&id).to_string()), id });
+            options.push(Choice { name: shown.unwrap_or_else(|| local(&id).to_string()), id, blocked });
         }
         if options.len() < 2 {
             continue;
@@ -139,6 +220,25 @@ pub fn vendor_features(capabilities: &str, ticket: &str) -> anyhow::Result<Vec<F
             default: current.get(&name).filter(|c| options.iter().any(|o| o.id == **c)).cloned(),
             id: format!("pt:{name}"),
             options,
+            ..Default::default()
+        });
+    }
+    for d in children(doc.root_element(), "ParameterDef") {
+        let Some(name) = d.attribute("name").map(|n| expand(d, n)) else { continue };
+        // Common ones without a feature are copies and the like.
+        if !params.contains(&name) && name.starts_with("psk:") {
+            continue;
+        }
+        let Some((kind, _)) = parameter_kind(d) else { continue };
+        let id = format!("{PARAM}{name}");
+        let shown = property(d, "psk:DisplayName").filter(|n| !n.is_empty());
+        out.push(Feature {
+            name: shown.unwrap_or_else(|| local(&name).to_string()),
+            group: group(&name),
+            default: current.get(&id).cloned().or_else(|| property(d, "psk:DefaultValue").map(|v| format!("{CUSTOM}{v}"))),
+            id: format!("pt:{id}"),
+            value: Some(kind),
+            ..Default::default()
         });
     }
     Ok(out)
@@ -159,6 +259,11 @@ pub fn selected(ticket: &str) -> anyhow::Result<BTreeMap<String, String>> {
             let id = option_id(children(f, "Option").next()?)?;
             Some((name, id))
         })
+        .chain(children(doc.root_element(), "ParameterInit").filter_map(|p| {
+            let name = expand(p, p.attribute("name")?);
+            let v = children(p, "Value").next()?.text().unwrap_or_default().trim();
+            Some((format!("{PARAM}{name}"), format!("{CUSTOM}{v}")))
+        }))
         .collect())
 }
 
@@ -171,6 +276,21 @@ pub fn delta(capabilities: &str, wanted: &[(&str, &str)]) -> anyhow::Result<(Str
     let mut unknown = Vec::new();
     for (feature, option) in wanted {
         let name = feature.strip_prefix("pt:").unwrap_or(feature);
+        if let Some(param) = name.strip_prefix(PARAM) {
+            let def = children(doc.root_element(), "ParameterDef")
+                .find(|d| d.attribute("name").is_some_and(|n| expand(*d, n) == param))
+                .and_then(parameter_kind);
+            match (def, typed_value(option)) {
+                (Some((kind, ty)), Some(v)) if kind.accepts(v) => write!(
+                    body,
+                    "<psf:ParameterInit name=\"{}\"><psf:Value xsi:type=\"xsd:{ty}\">{}</psf:Value></psf:ParameterInit>",
+                    names.qname(param),
+                    escape(v)
+                )?,
+                _ => unknown.push(format!("{feature}={option}")),
+            }
+            continue;
+        }
         let found = children(doc.root_element(), "Feature")
             .find(|f| f.attribute("name").is_some_and(|n| expand(*f, n) == name))
             .and_then(|f| children(f, "Option").find(|o| option_id(*o).as_deref() == Some(option)));
@@ -184,6 +304,14 @@ pub fn delta(capabilities: &str, wanted: &[(&str, &str)]) -> anyhow::Result<(Str
         }
         body.push('>');
         for (p, v) in scored(o).unwrap_or_default() {
+            let v = match v {
+                Scored::Value(v) => v,
+                Scored::Param(r) => {
+                    let (p, r) = (names.qname(&p), names.qname(&r));
+                    write!(body, "<psf:ScoredProperty name=\"{p}\"><psf:ParameterRef name=\"{r}\"/></psf:ScoredProperty>")?;
+                    continue;
+                }
+            };
             let ty = v.attribute((XSI, "type")).map_or("string", local).to_string();
             let text = v.text().unwrap_or_default().trim();
             let text = if ty == "QName" { names.qname(&expand(v, text)) } else { escape(text) };
@@ -241,8 +369,27 @@ mod tests {
 <psf:Feature name="psk:JobNUpAllDocumentsContiguously">
  <psf:Option><psf:ScoredProperty name="psk:PagesPerSheet"><psf:Value xsi:type="xsd:integer">1</psf:Value></psf:ScoredProperty></psf:Option>
  <psf:Option><psf:ScoredProperty name="psk:PagesPerSheet"><psf:Value xsi:type="xsd:integer">2</psf:Value></psf:ScoredProperty></psf:Option>
- <psf:Option><psf:ScoredProperty name="psk:PagesPerSheet"><psf:ParameterRef name="psk:X"/></psf:ScoredProperty></psf:Option>
+ <psf:Option constrained="psk:PrintTicketSettings"><psf:ScoredProperty name="psk:PagesPerSheet"><psf:Value xsi:type="xsd:integer">4</psf:Value></psf:ScoredProperty></psf:Option>
 </psf:Feature>
+<psf:Feature name="ns0:Darkness">
+ <psf:Option name="ns0:Printer"/>
+ <psf:Option name="ns0:Set"><psf:ScoredProperty name="ns0:Level"><psf:ParameterRef name="ns0:DarknessLevel"/></psf:ScoredProperty></psf:Option>
+</psf:Feature>
+<psf:Feature name="psk:JobStapleAllDocuments">
+ <psf:Option name="psk:None" constrained="psk:None"/><psf:Option name="psk:StapleTopLeft" constrained="psk:DeviceSettings"/>
+</psf:Feature>
+<psf:ParameterDef name="ns0:DarknessLevel">
+ <psf:Property name="psf:DataType"><psf:Value xsi:type="xsd:QName">xsd:integer</psf:Value></psf:Property>
+ <psf:Property name="psk:DisplayName"><psf:Value xsi:type="xsd:string">Darkness</psf:Value></psf:Property>
+ <psf:Property name="psf:DefaultValue"><psf:Value xsi:type="xsd:integer">15</psf:Value></psf:Property>
+ <psf:Property name="psf:MinValue"><psf:Value xsi:type="xsd:integer">0</psf:Value></psf:Property>
+ <psf:Property name="psf:MaxValue"><psf:Value xsi:type="xsd:integer">30</psf:Value></psf:Property>
+</psf:ParameterDef>
+<psf:ParameterDef name="psk:JobCopiesAllDocuments">
+ <psf:Property name="psf:DataType"><psf:Value xsi:type="xsd:QName">xsd:integer</psf:Value></psf:Property>
+ <psf:Property name="psf:MinValue"><psf:Value xsi:type="xsd:integer">1</psf:Value></psf:Property>
+ <psf:Property name="psf:MaxValue"><psf:Value xsi:type="xsd:integer">99</psf:Value></psf:Property>
+</psf:ParameterDef>
 </psf:PrintCapabilities>"#;
 
     const TICKET: &str = r#"<psf:PrintTicket xmlns:psf="http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework" xmlns:x="urn:acme:driver" version="1"><psf:Feature name="x:ColorTone"><psf:Option name="x:Vivid"/></psf:Feature></psf:PrintTicket>"#;
@@ -250,12 +397,18 @@ mod tests {
     #[test]
     fn driver_features_are_listed_with_the_host_choice() {
         let f = vendor_features(CAPS, TICKET).unwrap();
-        assert_eq!(f.len(), 2);
+        assert_eq!(f.len(), 4, "{f:#?}");
         assert_eq!(f[0].name, "Colour tone");
         assert_eq!(f[0].group, FeatureGroup::Color);
         assert_eq!(f[0].options[1].name, "Vivid & bright");
         assert_eq!(f[0].default.as_deref(), Some("{urn:acme:driver}Vivid"));
-        assert_eq!(f[1].options.len(), 2);
+        assert_eq!(f[1].options.len(), 3);
+        assert!(!f[1].options[1].blocked && f[1].options[2].blocked);
+        assert_eq!(f[2].options[1].id, "{urn:acme:driver}Set");
+        assert_eq!((f[3].name.as_str(), f[3].default.as_deref()), ("Darkness", Some("Custom.15")));
+        assert_eq!(f[3].value, Some(ValueKind::Number { min: 0.0, max: 30.0, whole: true, unit: String::new() }));
+        let r = refused(CAPS).unwrap();
+        assert_eq!((r.len(), r[1].never), (2, true));
         assert_eq!(f[1].options[1].id, "[PagesPerSheet=2]");
     }
 
@@ -264,12 +417,18 @@ mod tests {
         let want = [
             ("pt:{urn:acme:driver}ColorTone", "{urn:acme:driver}Natural"),
             ("pt:psk:JobNUpAllDocumentsContiguously", "[PagesPerSheet=2]"),
+            ("pt:{urn:acme:driver}Darkness", "{urn:acme:driver}Set"),
+            ("pt:={urn:acme:driver}DarknessLevel", "Custom.22"),
+            ("pt:={urn:acme:driver}DarknessLevel", "Custom.31"),
             ("pt:psk:Nope", "x"),
         ];
         let (xml, unknown) = delta(CAPS, &want).unwrap();
-        assert_eq!(unknown, ["pt:psk:Nope=x"]);
+        assert_eq!(unknown, ["pt:={urn:acme:driver}DarknessLevel=Custom.31", "pt:psk:Nope=x"]);
         let s = selected(&xml).unwrap();
         assert_eq!(s["{urn:acme:driver}ColorTone"], "{urn:acme:driver}Natural");
+        assert_eq!(s["{urn:acme:driver}Darkness"], "{urn:acme:driver}Set");
+        assert_eq!(s["={urn:acme:driver}DarknessLevel"], "Custom.22");
+        assert!(xml.contains("ParameterRef name=\"v0:DarknessLevel\""));
         assert_eq!(s["psk:JobNUpAllDocumentsContiguously"], "[PagesPerSheet=2]");
     }
 }

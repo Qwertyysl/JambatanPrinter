@@ -234,6 +234,10 @@ impl Node {
                 n.set_defaults(&a.host_id, &a.printer_id, a.settings);
                 Value::Null
             }
+            "client.options" => {
+                let a: Defaults = args(p)?;
+                serde_json::to_value(n.printer_options(&a.host_id, &a.printer_id, a.settings).await?)?
+            }
             "client.print" => {
                 let a: Print = args(p)?;
                 let doc_name = if a.doc_name.trim().is_empty() {

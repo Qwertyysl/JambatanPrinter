@@ -27,6 +27,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub trait Backend: Send + Sync {
     fn list(&self) -> Result<Vec<PrinterInfo>>;
     fn caps(&self, printer: &str) -> Result<Caps>;
+    /// The same with these settings chosen: `default` becomes what the driver
+    /// makes of them, and what does not go with them is marked.
+    fn caps_with(&self, printer: &str, _settings: &Settings, _preset: Option<&[u8]>) -> Result<Caps> {
+        self.caps(printer)
+    }
     fn print(&self, req: &PrintRequest<'_>) -> Result<PrintOutcome>;
     fn spool_state(&self, printer: &str, spool_id: u32) -> Result<SpoolState>;
     fn cancel(&self, printer: &str, spool_id: u32) -> Result<()>;

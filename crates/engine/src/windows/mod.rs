@@ -129,12 +129,13 @@ impl Printer {
         self.document_properties(None, None)?.context("no settings")
     }
 
-    fn number(&self, what: PRINTER_DEVICE_CAPABILITIES) -> i32 {
-        unsafe { DeviceCapabilitiesW(self.name(), PCWSTR(self.port.as_ptr()), what, None, None) }
+    /// Lists of some drivers depend on the settings, so they are passed along.
+    fn number(&self, what: PRINTER_DEVICE_CAPABILITIES, dm: Option<&DevMode>) -> i32 {
+        unsafe { DeviceCapabilitiesW(self.name(), PCWSTR(self.port.as_ptr()), what, None, dm.map(DevMode::as_ptr)) }
     }
 
-    fn array<T: Copy + Default>(&self, what: PRINTER_DEVICE_CAPABILITIES, per_item: usize) -> Vec<T> {
-        let n = self.number(what);
+    fn array<T: Copy + Default>(&self, what: PRINTER_DEVICE_CAPABILITIES, per_item: usize, dm: Option<&DevMode>) -> Vec<T> {
+        let n = self.number(what, dm);
         if n <= 0 {
             return vec![];
         }
@@ -146,15 +147,15 @@ impl Printer {
                 PCWSTR(self.port.as_ptr()),
                 what,
                 Some(PWSTR(v.as_mut_ptr().cast())),
-                None,
+                dm.map(DevMode::as_ptr),
             )
         };
         v.truncate((got.max(0) as usize).min(n as usize + 8) * per_item);
         v
     }
 
-    fn names(&self, what: PRINTER_DEVICE_CAPABILITIES, len: usize) -> Vec<String> {
-        self.array::<u16>(what, len)
+    fn names(&self, what: PRINTER_DEVICE_CAPABILITIES, len: usize, dm: Option<&DevMode>) -> Vec<String> {
+        self.array::<u16>(what, len, dm)
             .chunks_exact(len)
             .map(|c| {
                 let end = c.iter().position(|c| *c == 0).unwrap_or(len);
@@ -163,10 +164,10 @@ impl Printer {
             .collect()
     }
 
-    fn papers(&self) -> Vec<Media> {
-        let ids = self.array::<u16>(DC_PAPERS, 1);
-        let sizes = self.array::<POINT>(DC_PAPERSIZE, 1);
-        let names = self.names(DC_PAPERNAMES, 64);
+    fn papers(&self, dm: Option<&DevMode>) -> Vec<Media> {
+        let ids = self.array::<u16>(DC_PAPERS, 1, dm);
+        let sizes = self.array::<POINT>(DC_PAPERSIZE, 1, dm);
+        let names = self.names(DC_PAPERNAMES, 64, dm);
         ids.iter()
             .zip(&sizes)
             .enumerate()
@@ -177,12 +178,13 @@ impl Printer {
                 name: names.get(i).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| format!("Paper {id}")),
                 w_um: s.x as u32 * 100,
                 h_um: s.y as u32 * 100,
+                blocked: false,
             })
             .collect()
     }
 
-    fn custom_range(&self) -> Option<CustomMedia> {
-        let (lo, hi) = (self.number(DC_MINEXTENT), self.number(DC_MAXEXTENT));
+    fn custom_range(&self, dm: Option<&DevMode>) -> Option<CustomMedia> {
+        let (lo, hi) = (self.number(DC_MINEXTENT, dm), self.number(DC_MAXEXTENT, dm));
         // Two 16-bit numbers in tenths of a millimetre: width, then length.
         let split = |v: i32| ((v as u32 & 0xffff) * 100, (v as u32 >> 16) * 100);
         let ((w0, h0), (w1, h1)) = (split(lo), split(hi));
@@ -192,19 +194,20 @@ impl Printer {
 
     /// Everything the driver offers, with `base` as the current choice.
     fn caps(&self, base: &DevMode) -> Caps {
-        let mut c = Caps { max_copies: self.number(DC_COPIES).max(1) as u32, ..Default::default() };
+        let now = Some(base);
+        let mut c = Caps { max_copies: self.number(DC_COPIES, now).max(1) as u32, ..Default::default() };
         // Jambatan repeats the pages itself when the driver cannot.
         c.max_copies = c.max_copies.max(999);
-        let choice = |id: &str, name: &str| Choice { id: id.into(), name: name.into() };
+        let choice = |id: &str, name: &str| Choice::new(id, name);
         let mut add = |id: &str, name: &str, group, options: Vec<Choice>| {
             if options.len() > 1 {
-                c.features.push(Feature { id: id.into(), name: name.into(), group, options, default: base.get(id) });
+                c.features.push(Feature { id: id.into(), name: name.into(), group, options, default: base.get(id), ..Default::default() });
             }
         };
-        if self.number(DC_COLORDEVICE) == 1 {
+        if self.number(DC_COLORDEVICE, now) == 1 {
             add(f::COLOR, "Color", FeatureGroup::Color, vec![choice(f::COLOR_ON, "Color"), choice(f::COLOR_OFF, "Black and white")]);
         }
-        if self.number(DC_DUPLEX) == 1 {
+        if self.number(DC_DUPLEX, now) == 1 {
             add(
                 f::DUPLEX,
                 "Two-sided",
@@ -217,30 +220,35 @@ impl Printer {
             for (i, id) in ids.into_iter().enumerate() {
                 if out.iter().all(|c| c.id != id) {
                     let name = names.get(i).filter(|n| !n.is_empty()).cloned();
-                    out.push(Choice { name: name.unwrap_or_else(|| format!("{what} {id}")), id });
+                    out.push(Choice::new(&id, name.unwrap_or_else(|| format!("{what} {id}"))));
                 }
             }
             out
         };
-        let bins = self.array::<u16>(DC_BINS, 1).iter().map(u16::to_string).collect();
-        add(f::TRAY, "Paper source", FeatureGroup::Paper, named(bins, self.names(DC_BINNAMES, 24), "Tray"));
-        let types = self.array::<u32>(DC_MEDIATYPES, 1).iter().map(u32::to_string).collect();
-        add(f::MEDIA_TYPE, "Paper type", FeatureGroup::Paper, named(types, self.names(DC_MEDIATYPENAMES, 64), "Type"));
+        let bins = self.array::<u16>(DC_BINS, 1, now).iter().map(u16::to_string).collect();
+        add(f::TRAY, "Paper source", FeatureGroup::Paper, named(bins, self.names(DC_BINNAMES, 24, now), "Tray"));
+        let types = self.array::<u32>(DC_MEDIATYPES, 1, now).iter().map(u32::to_string).collect();
+        add(f::MEDIA_TYPE, "Paper type", FeatureGroup::Paper, named(types, self.names(DC_MEDIATYPENAMES, 64, now), "Type"));
         let res = self
-            .array::<[i32; 2]>(DC_ENUMRESOLUTIONS, 1)
+            .array::<[i32; 2]>(DC_ENUMRESOLUTIONS, 1, now)
             .iter()
             .map(|[x, y]| choice(&format!("{x}x{y}"), &if x == y { format!("{x} dpi") } else { format!("{x} × {y} dpi") }))
             .collect();
         add(f::RESOLUTION, "Resolution", FeatureGroup::Quality, res);
+        let mut refused = Vec::new();
         match Provider::open(self).and_then(|p| {
             let t = p.ticket(base)?;
-            ticket::vendor_features(&p.capabilities(&t)?, &t)
+            let all = p.capabilities(&t)?;
+            Ok((ticket::vendor_features(&all, &t)?, ticket::refused(&all)?))
         }) {
-            Ok(v) => c.features.extend(v),
+            Ok((v, r)) => {
+                c.features.extend(v);
+                refused = r;
+            }
             Err(e) => tracing::info!("no driver-specific settings: {e:#}"),
         }
 
-        (c.media, c.custom_media) = (self.papers(), self.custom_range());
+        (c.media, c.custom_media) = (self.papers(now), self.custom_range(now));
         if let Ok(m) = gdi::measure(self, base) {
             let (w, h) = if base.is_landscape() { (m.paper_h, m.paper_w) } else { (m.paper_w, m.paper_h) };
             let id = base.paper_id();
@@ -254,8 +262,46 @@ impl Printer {
             ]
             .map(|v| v.max(0.0).round() as u32);
         }
+        mark(&mut c, &refused);
         c
     }
+}
+
+/// Carries what the driver says about its Print Schema options over to the
+/// same options in DEVMODE's lists. They share only their display names.
+fn mark(c: &mut Caps, refused: &[ticket::Refused]) {
+    let about = |features: &'static [&str]| refused.iter().filter(move |r| features.contains(&r.feature.as_str()));
+    let state = |rs: Vec<&ticket::Refused>| (!rs.is_empty(), rs.iter().any(|r| r.never));
+    let same = |r: &&ticket::Refused, name: &str| !r.name.is_empty() && r.name.eq_ignore_ascii_case(name);
+    for feature in &mut c.features {
+        let keep = feature.default.clone();
+        let look = |o: &Choice| match feature.id.as_str() {
+            f::DUPLEX => {
+                let name = match o.id.as_str() {
+                    f::LONG_EDGE => "psk:TwoSidedLongEdge",
+                    f::SHORT_EDGE => "psk:TwoSidedShortEdge",
+                    _ => "psk:OneSided",
+                };
+                state(about(&["psk:JobDuplexAllDocumentsContiguously", "psk:DocumentDuplex"]).filter(|r| r.option == name).collect())
+            }
+            f::TRAY => state(about(&["psk:PageInputBin", "psk:DocumentInputBin", "psk:JobInputBin"]).filter(|r| same(r, &o.name)).collect()),
+            f::MEDIA_TYPE => state(about(&["psk:PageMediaType"]).filter(|r| same(r, &o.name)).collect()),
+            _ => (o.blocked, false),
+        };
+        let marks: Vec<_> = feature.options.iter().map(look).collect();
+        let mut marks = marks.into_iter();
+        feature.options.retain_mut(|o| {
+            let (blocked, never) = marks.next().unwrap_or_default();
+            o.blocked = blocked;
+            !never || keep.as_ref() == Some(&o.id)
+        });
+    }
+    c.features.retain(|f| f.options.len() > 1 || f.value.is_some());
+    c.media.retain_mut(|m| {
+        let (blocked, never) = state(about(&["psk:PageMediaSize"]).filter(|r| same(r, &m.name)).collect());
+        m.blocked = blocked;
+        !never
+    });
 }
 
 pub struct WindowsBackend {
@@ -379,6 +425,12 @@ impl Backend for WindowsBackend {
         let p = Printer::open(printer)?;
         let base = self.base(&p, printer, None, &mut vec![])?;
         Ok(p.caps(&base))
+    }
+
+    fn caps_with(&self, printer: &str, settings: &Settings, preset: Option<&[u8]>) -> Result<Caps> {
+        let p = Printer::open(printer)?;
+        let base = self.base(&p, printer, preset, &mut vec![])?;
+        Ok(p.caps(&gdi::preview(&p, base, settings)?))
     }
 
     fn print(&self, req: &PrintRequest<'_>) -> Result<PrintOutcome> {

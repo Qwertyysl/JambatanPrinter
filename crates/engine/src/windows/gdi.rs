@@ -169,7 +169,7 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
     let mut listed: Option<u16> = None;
     for _ in 0..10 {
         let again = Printer::open(&title)?;
-        listed = again.papers().into_iter().find(|m| m.name == name).and_then(|m| m.id.parse().ok());
+        listed = again.papers(None).into_iter().find(|m| m.name == name).and_then(|m| m.id.parse().ok());
         if listed.is_some() {
             break;
         }
@@ -435,6 +435,16 @@ impl Paper<'_> {
     }
 }
 
+/// The driver's settings after these choices, as printing would use them.
+pub fn preview(p: &Printer, base: DevMode, s: &Settings) -> Result<DevMode> {
+    let dm = apply(p, base, s, &mut vec![])?;
+    let caps = Caps { media: p.papers(Some(&dm)), ..Default::default() };
+    match s.media.as_ref().filter(|m| caps.find_media(m).is_some()) {
+        Some(m) => set_media(p, &dm, &caps, m),
+        None => Ok(dm),
+    }
+}
+
 pub fn print(p: &Printer, base: DevMode, req: &PrintRequest<'_>, mut warnings: Vec<String>) -> Result<PrintOutcome> {
     let s = req.settings;
     let doc = Document::open(req.document, req.format)?;
@@ -444,7 +454,7 @@ pub fn print(p: &Printer, base: DevMode, req: &PrintRequest<'_>, mut warnings: V
     let mono = s.features.get(f::COLOR).is_some_and(|c| c == f::COLOR_OFF);
     warnings.retain(|w| w != "color=mono");
 
-    let caps = Caps { media: p.papers(), custom_media: p.custom_range(), ..Default::default() };
+    let caps = Caps { media: p.papers(Some(&dm)), custom_media: p.custom_range(Some(&dm)), ..Default::default() };
     let first = if s.media_from_document { Some(page_media(&doc, pages[0])) } else { s.media.clone() };
     if let Some(m) = &first {
         dm = set_media(p, &dm, &caps, m)?;
@@ -454,9 +464,9 @@ pub fn print(p: &Printer, base: DevMode, req: &PrintRequest<'_>, mut warnings: V
     let copies = s.copies.unwrap_or_else(|| dm.copies()).clamp(1, 999);
     let mut rounds = 1;
     if copies != dm.copies() || s.features.contains_key(f::COLLATE) {
-        if copies <= p.number(DC_COPIES).max(1) as u32 {
+        if copies <= p.number(DC_COPIES, Some(&dm)).max(1) as u32 {
             dm.set_copies(copies);
-            if copies > 1 && !s.features.contains_key(f::COLLATE) && p.number(DC_COLLATE) == 1 {
+            if copies > 1 && !s.features.contains_key(f::COLLATE) && p.number(DC_COLLATE, Some(&dm)) == 1 {
                 dm.set(f::COLLATE, "on");
             }
         } else {

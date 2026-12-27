@@ -354,13 +354,22 @@ impl Inner {
 
     /// Every job on this computer, newest first. Release codes stay secret.
     pub fn host_jobs(&self) -> Vec<Job> {
-        let mut v: Vec<Job> = lock(&self.host.jobs).values().cloned().map(|j| Job { pin: None, ..j }).collect();
+        let mut v: Vec<Job> = lock(&self.host.jobs).values().cloned().map(|j| Job { pin: None, settings: j.settings.clone().without_secrets(), ..j }).collect();
         v.sort_by_key(|j| std::cmp::Reverse(j.created_ms));
         v
     }
 
     fn preset_file(&self, id: &str) -> PathBuf {
         self.dir.join("presets").join(id)
+    }
+
+    /// What the driver offers next to these settings.
+    pub async fn options(&self, printer_id: &str, settings: Settings) -> Result<Caps> {
+        let p = self.hosted().into_iter().find(|p| p.info.id == printer_id).context("no such printer")?;
+        let backend = self.backend.clone().context("no printing system")?;
+        let preset = settings.preset.as_ref().and_then(|id| self.preset_data(printer_id, id));
+        let caps = blocking(move || backend.caps_with(&p.info.name, &settings, preset.as_deref())).await?;
+        Ok(Caps { presets: p.caps.presets, ..caps })
     }
 
     fn preset_data(&self, printer_id: &str, id: &str) -> Option<Vec<u8>> {
@@ -422,6 +431,9 @@ impl Inner {
         let Some(job) = self.update(id, |j| {
             j.state = state;
             j.message = message.into();
+            if state != JobState::Failed {
+                j.settings = std::mem::take(&mut j.settings).without_secrets();
+            }
         }) else {
             return;
         };
@@ -775,6 +787,13 @@ async fn answer(n: &Arc<Inner>, id: &str, conn: &Connection, mut send: SendStrea
         (Request::Jobs, Some(_)) => Ok(Reply::Jobs {
             jobs: lock(&n.host.jobs).values().filter(|j| j.device_id == id && host_has_job(j.state)).cloned().collect(),
         }),
+        (Request::Options { printer, settings }, Some(d)) => {
+            if n.printers_for(&d).iter().any(|p| p.info.id == printer) {
+                n.options(&printer, *settings).await.map(|caps| Reply::Options { caps: Box::new(caps) })
+            } else {
+                Err(RemoteError::new(ErrorCode::NotFound, "this printer is not shared").into())
+            }
+        }
         (Request::Cancel { id: job }, Some(_)) => n.job_cancel(&job, Some(id)).await.map(|_| Reply::Ok),
         (Request::Release { id: job, pin }, Some(_)) => n.job_release(&job, Some(id), pin.as_deref()).map(|_| Reply::Ok),
         (Request::Retry { id: job }, Some(_)) => n.job_retry(&job, Some(id)).map(|_| Reply::Ok),

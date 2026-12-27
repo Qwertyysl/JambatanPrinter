@@ -35,7 +35,7 @@ impl VirtualBackend {
 }
 
 fn choice(id: &str, name: &str) -> Choice {
-    Choice { id: id.into(), name: name.into() }
+    Choice::new(id, name)
 }
 
 fn feature(id: &str, name: &str, group: FeatureGroup, options: &[(&str, &str)], default: &str) -> Feature {
@@ -45,6 +45,7 @@ fn feature(id: &str, name: &str, group: FeatureGroup, options: &[(&str, &str)], 
         group,
         options: options.iter().map(|(i, n)| choice(i, n)).collect(),
         default: Some(default.into()),
+        ..Default::default()
     }
 }
 
@@ -77,7 +78,7 @@ impl Backend for VirtualBackend {
                     &[("none", "No cut"), ("full", "Full cut")],
                     "full",
                 )],
-                media: vec![Media { id: "80x297".into(), name: "80 × 297 mm".into(), w_um: 80_000, h_um: 297_000 }],
+                media: vec![Media { id: "80x297".into(), name: "80 × 297 mm".into(), w_um: 80_000, h_um: 297_000, blocked: false }],
                 default_media: Some(MediaSize::mm(80.0, 297.0)),
                 custom_media: Some(CustomMedia { min_w_um: 48_000, max_w_um: 80_000, min_h_um: 30_000, max_h_um: 3_000_000 }),
                 max_copies: 99,
@@ -92,9 +93,18 @@ impl Backend for VirtualBackend {
                 feature(f::DUPLEX, "Two-sided", FeatureGroup::Layout, &[(f::ONE_SIDED, "Off"), (f::LONG_EDGE, "Long edge"), (f::SHORT_EDGE, "Short edge")], f::LONG_EDGE),
                 feature(f::TRAY, "Paper source", FeatureGroup::Paper, &[("7", "Automatic"), ("1", "Tray 1"), ("257", "Rear feed")], "7"),
                 feature(f::MEDIA_TYPE, "Paper type", FeatureGroup::Paper, &[("1", "Plain"), ("3", "Glossy")], "1"),
+                Feature {
+                    value: Some(ValueKind::Number { min: -5.0, max: 5.0, whole: true, unit: String::new() }),
+                    default: Some("Custom.0".into()),
+                    ..feature("vendor:Density", "Density", FeatureGroup::Quality, &[], "")
+                },
+                Feature {
+                    value: Some(ValueKind::Text { min: 4, max: 8, digits: true, secret: true }),
+                    ..feature("vendor:UserCode", "User code", FeatureGroup::Other, &[("None", "None")], "None")
+                },
             ],
             media: [("9", "A4", 210_000, 297_000), ("11", "A5", 148_000, 210_000), ("1", "Letter", 215_900, 279_400)]
-                .map(|(id, name, w_um, h_um)| Media { id: id.into(), name: name.into(), w_um, h_um })
+                .map(|(id, name, w_um, h_um)| Media { id: id.into(), name: name.into(), w_um, h_um, blocked: false })
                 .to_vec(),
             default_media: Some(MediaSize::mm(210.0, 297.0)),
             custom_media: Some(CustomMedia { min_w_um: 55_000, max_w_um: 216_000, min_h_um: 89_000, max_h_um: 1_200_000 }),
@@ -102,6 +112,21 @@ impl Backend for VirtualBackend {
             margins_um: [3_000; 4],
             presets: vec![],
         })
+    }
+
+    fn caps_with(&self, printer: &str, settings: &Settings, _preset: Option<&[u8]>) -> Result<Caps> {
+        let mut caps = self.caps(printer)?;
+        for f in &mut caps.features {
+            if let Some(v) = settings.features.get(&f.id).filter(|v| f.accepts(v)) {
+                f.default = Some(v.clone());
+            }
+        }
+        // Photo paper goes through once only.
+        let photo = caps.feature(f::MEDIA_TYPE).is_some_and(|m| m.default.as_deref() == Some("3"));
+        if let Some(d) = caps.features.iter_mut().find(|x| photo && x.id == f::DUPLEX) {
+            d.options.iter_mut().filter(|o| o.id != f::ONE_SIDED).for_each(|o| o.blocked = true);
+        }
+        Ok(caps)
     }
 
     fn print(&self, req: &PrintRequest<'_>) -> Result<PrintOutcome> {

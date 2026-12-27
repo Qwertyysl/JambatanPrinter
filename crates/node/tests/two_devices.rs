@@ -156,6 +156,39 @@ async fn settings_reach_the_driver_unchanged_and_nothing_is_added() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_other_device_sees_what_the_driver_allows_and_pins_stay_secret() {
+    let r = Rig::paired().await;
+    let ask = async |features: Value| {
+        let printer = jambatan_engine::printer_id(COLOR_PRINTER);
+        let a = json!({ "host_id": r.host.id(), "printer_id": printer, "settings": { "features": features } });
+        let v = r.client.call("client.options", a).await.unwrap();
+        serde_json::from_value::<jambatan_core::Caps>(v).unwrap()
+    };
+    let blocked = |c: &jambatan_core::Caps| c.feature("duplex").unwrap().options.iter().filter(|o| o.blocked).count();
+    assert_eq!(blocked(&ask(json!({})).await), 0);
+    let photo = ask(json!({ "media-type": "3" })).await;
+    assert_eq!(blocked(&photo), 2);
+    assert_eq!(photo.feature("media-type").unwrap().default.as_deref(), Some("3"));
+
+    let features = json!({ "vendor:UserCode": "Secret.4711", "vendor:Density": "Custom.-3" });
+    let id = r.print(&r.pdf("a.pdf", 1, false), json!({ "settings": { "features": features } })).await.unwrap();
+    assert!(r.state(&id, JobState::Done).await.warnings.is_empty());
+    let printed: Value = serde_json::from_slice(&std::fs::read(r.sheets()[0].join("job.json")).unwrap()).unwrap();
+    assert_eq!(printed["settings"]["features"], features);
+    let seen = format!("{}{}", r.client.call("client.jobs", Value::Null).await.unwrap(), r.host.call("host.jobs", Value::Null).await.unwrap());
+    assert!(seen.contains("Custom.-3") && !seen.contains("4711"));
+    // Nor does it stay on either disk once the page is out.
+    for dir in ["host", "client"] {
+        let out = std::process::Command::new(if cfg!(windows) { "findstr" } else { "grep" })
+            .args(if cfg!(windows) { ["/s", "/m", "4711"] } else { ["-r", "-l", "Secret.4711"] })
+            .arg(r.dir.path().join(dir).join(if cfg!(windows) { "*" } else { "" }))
+            .output()
+            .unwrap();
+        assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn jobs_wait_while_the_host_is_away_and_print_once_when_it_returns() {
     let r = Rig::paired().await;
     let file = r.pdf("a.pdf", 1, false);

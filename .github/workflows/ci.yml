@@ -22,18 +22,28 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tests
+            run: cargo test --workspace
+          - name: engine
+            run: cargo build -p jambatan-engine --example print && pwsh tests/windows/engine.ps1
+          - name: agent
+            run: cargo build -p jambatan-engine --example print && cargo build -p jambatan-agent --example loopback && pwsh tests/windows/agent.ps1
+    name: windows ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo test --workspace
-      - run: cargo build -p jambatan-engine --example print
-      - name: Real Windows print system
+      - run: ${{ matrix.run }}
         shell: pwsh
-        run: tests/windows/engine.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-output
+          name: windows-${{ matrix.name }}
           path: out/
           if-no-files-found: ignore

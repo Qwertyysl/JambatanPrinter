@@ -1,7 +1,7 @@
 //! Messages between devices. One QUIC stream carries one request:
 //! `u32` big-endian length, JSON header, then an optional raw body.
 
-use crate::{Caps, Job, JobState, PrinterInfo};
+use crate::{Caps, Job, JobState, PrinterInfo, Settings};
 use serde::{Deserialize, Serialize};
 
 pub const ALPN: &[u8] = b"jambatan/1";
@@ -45,6 +45,12 @@ pub enum Request {
     Retry {
         id: String,
     },
+    /// What the driver offers once these settings are chosen: other options
+    /// may become blocked, or change by themselves.
+    Options {
+        printer: String,
+        settings: Box<Settings>,
+    },
     /// Is anybody there?
     Ping,
     Watch,
@@ -67,6 +73,9 @@ pub enum Reply {
     },
     Jobs {
         jobs: Vec<Job>,
+    },
+    Options {
+        caps: Box<Caps>,
     },
     Ok,
     Error {

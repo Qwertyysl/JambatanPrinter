@@ -41,32 +41,121 @@ pub enum FeatureGroup {
     Other,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Choice {
     pub id: String,
+    /// As the driver calls it.
     pub name: String,
+    /// The driver does not combine it with what is selected now.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub blocked: bool,
+}
+
+impl Choice {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self { id: id.into(), name: name.into(), blocked: false }
+    }
+}
+
+/// Marks a value typed by the user, as opposed to an option's id.
+pub const CUSTOM: &str = "Custom.";
+/// The same for a value that must not be shown again: a PIN, a password.
+pub const SECRET: &str = "Secret.";
+
+/// The typed value inside a feature's setting, if it is one.
+pub fn typed_value(setting: &str) -> Option<&str> {
+    setting.strip_prefix(CUSTOM).or_else(|| setting.strip_prefix(SECRET))
+}
+
+/// A setting that takes a typed value: a darkness, a user code, a PIN.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ValueKind {
+    Number {
+        min: f64,
+        max: f64,
+        /// Whole numbers only.
+        #[serde(default)]
+        whole: bool,
+        #[serde(default)]
+        unit: String,
+    },
+    Text {
+        min: u32,
+        max: u32,
+        #[serde(default)]
+        digits: bool,
+        /// Sent with [`SECRET`] and never shown in lists.
+        #[serde(default)]
+        secret: bool,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+impl ValueKind {
+    pub fn prefix(&self) -> &'static str {
+        if matches!(self, Self::Text { secret: true, .. }) { SECRET } else { CUSTOM }
+    }
+
+    pub fn accepts(&self, v: &str) -> bool {
+        match self {
+            Self::Number { min, max, whole, .. } => {
+                v.parse::<f64>().is_ok_and(|n| n >= *min && n <= *max && (!whole || n.fract() == 0.0))
+            }
+            Self::Text { min, max, digits, .. } => {
+                let n = v.chars().count();
+                n >= *min as usize
+                    && n <= *max as usize
+                    && !v.chars().any(char::is_control)
+                    && (!digits || v.bytes().all(|b| b.is_ascii_digit()))
+            }
+            Self::Unknown => false,
+        }
+    }
 }
 
 /// One setting of the printer driver with the values it accepts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Feature {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub group: FeatureGroup,
+    /// The driver's own heading for it, if it has headings.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub section: String,
+    #[serde(default)]
     pub options: Vec<Choice>,
+    /// Set if a value can be typed, besides or instead of the options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<ValueKind>,
     /// The value currently saved on the host.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
 }
 
+impl Feature {
+    /// Whether a setting is one of the options, or a proper typed value.
+    pub fn accepts(&self, setting: &str) -> bool {
+        self.options.iter().any(|o| o.id == setting)
+            || self.value.as_ref().is_some_and(|k| setting.strip_prefix(k.prefix()).is_some_and(|v| k.accepts(v)))
+    }
+}
+
 /// A paper size. Lengths are micrometres.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Media {
     pub id: String,
     pub name: String,
     pub w_um: u32,
     pub h_um: u32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub blocked: bool,
 }
 
 /// The range of sizes the driver accepts besides its named papers.
@@ -134,8 +223,7 @@ impl Caps {
     }
 
     pub fn has_option(&self, feature: &str, option: &str) -> bool {
-        self.feature(feature)
-            .is_some_and(|f| f.options.iter().any(|o| o.id == option))
+        self.feature(feature).is_some_and(|f| f.accepts(option))
     }
 
     /// The named paper that matches a size within one millimetre, in either
@@ -273,6 +361,14 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// For showing and logging: without PINs and passwords.
+    pub fn without_secrets(mut self) -> Settings {
+        for v in self.features.values_mut().filter(|v| v.starts_with(SECRET)) {
+            *v = format!("{SECRET}••••");
+        }
+        self
+    }
+
     /// Lays `over` on top of `self`; anything set in `over` wins.
     pub fn merged_with(&self, over: &Settings) -> Settings {
         let mut out = self.clone();
@@ -330,8 +426,8 @@ mod tests {
     fn caps() -> Caps {
         Caps {
             media: vec![
-                Media { id: "9".into(), name: "A4".into(), w_um: 210_000, h_um: 297_000 },
-                Media { id: "300".into(), name: "A4 borderless".into(), w_um: 210_000, h_um: 297_000 },
+                Media { id: "9".into(), name: "A4".into(), w_um: 210_000, h_um: 297_000, ..Default::default() },
+                Media { id: "300".into(), name: "A4 borderless".into(), w_um: 210_000, h_um: 297_000, ..Default::default() },
             ],
             custom_media: Some(CustomMedia {
                 min_w_um: 50_000,
@@ -392,6 +488,22 @@ mod tests {
         let s = serde_json::to_string(&Settings::default()).unwrap();
         assert_eq!(s, r#"{"scaling":"auto"}"#);
         assert_eq!(serde_json::from_str::<Settings>("{}").unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn typed_values_are_checked_and_secrets_hidden() {
+        let pin = Feature {
+            id: "ppd:PIN".into(),
+            options: vec![Choice::new("None", "None")],
+            value: Some(ValueKind::Text { min: 4, max: 8, digits: true, secret: true }),
+            ..Default::default()
+        };
+        assert!(pin.accepts("None") && pin.accepts("Secret.1234"));
+        assert!(!pin.accepts("Custom.1234") && !pin.accepts("Secret.12") && !pin.accepts("Secret.12a4") && !pin.accepts("1234"));
+        let n = ValueKind::Number { min: -5.0, max: 30.0, whole: true, unit: String::new() };
+        assert!(n.accepts("-5") && n.accepts("30") && !n.accepts("31") && !n.accepts("1.5") && !n.accepts("NaN"));
+        let s = Settings { features: [("ppd:PIN".into(), "Secret.1234".into())].into(), ..Default::default() };
+        assert!(!format!("{:?}", s.without_secrets()).contains("1234"));
     }
 
     #[test]

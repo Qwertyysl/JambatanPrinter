@@ -12,7 +12,6 @@ publish = false
 jambatan-core = { path = "crates/core" }
 jambatan-engine = { path = "crates/engine" }
 jambatan-node = { path = "crates/node" }
-jambatan-agent = { path = "crates/agent" }
 anyhow = "1"
 base64 = "0.22"
 blake3 = "1.8"
