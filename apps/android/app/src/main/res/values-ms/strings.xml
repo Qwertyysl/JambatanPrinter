@@ -32,7 +32,7 @@
     <string name="pick_file">Pilih PDF atau gambar</string>
     <string name="no_printer">Sambung ke komputer dalam Jambatan dahulu.</string>
     <string name="not_shared">Printer ini tidak lagi dikongsi.</string>
-    <string name="just_now">baru tadi</string>
+    <string name="just_now">baru sahaja</string>
     <string name="cannot_read">Fail tidak dapat dibaca.</string>
     <string name="sent">Dihantar ke komputer</string>
     <string name="sent_later">Komputer tidak dapat dihubungi sekarang. Kerja dihantar apabila ia kembali.</string>
