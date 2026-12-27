@@ -19,6 +19,22 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+  network:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: |
+          cargo build --release -p jambatan-node --example node
+          cargo install iroh-relay --version 1.7.0 --features server --locked
+          sudo apt-get install -y iproute2 iptables bc > /dev/null
+      - run: sudo tests/net/run.sh lan target/release/examples/node
+      - run: sudo tests/net/run.sh relay target/release/examples/node ~/.cargo/bin/iroh-relay
+      # Somebody else's servers: their speed says something, a failure here does not.
+      - run: sudo tests/net/run.sh public target/release/examples/node
+        continue-on-error: true
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
