@@ -36,7 +36,7 @@ jobs:
       - run: sudo tests/net/run.sh public target/release/examples/node
         continue-on-error: true
   windows:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os || 'windows-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -49,6 +49,17 @@ jobs:
           - name: agent
             run: cargo build -p jambatan-engine --example print && cargo build -p jambatan-agent --example loopback && pwsh tests/windows/agent.ps1
           - name: app
+            run: |
+              if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+              cargo build -p jambatan-node --example node
+              if ($LASTEXITCODE) { exit 1 }
+              pwsh installer/build.ps1
+              if ($LASTEXITCODE) { exit 1 }
+              New-Item -ItemType Directory -Force out | Out-Null
+              Copy-Item dist/Jambatan-Setup.exe out/
+              pwsh tests/windows/app.ps1
+          - name: app 2022
+            os: windows-2022
             run: |
               if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
               cargo build -p jambatan-node --example node

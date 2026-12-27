@@ -64,6 +64,38 @@ Send | Out-Null
 Check 'a job from the second device is printed by the service' (Wait-Until 40 { @(States | Where-Object { $_ -eq 'done' }).Count -eq 1 })
 Check 'the driver made output' ((Test-Path "$out\real.ps") -and (Get-Item "$out\real.ps").Length -gt 1000)
 
+'==== this computer uses the printer of another one'
+"Windows $([Environment]::OSVersion.Version), Add-Printer: $((Get-Command Add-Printer).Parameters.Keys -join ' ')"
+$token = Get-Content "$env:ProgramData\Jambatan\local-token" -Raw
+function Api($method, $p) {
+    $r = Invoke-RestMethod "http://127.0.0.1:47632/api/$method" -Method Post -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body (ConvertTo-Json $p -Compress -Depth 9) -TimeoutSec 170
+    if ($r.error) { Write-Host "  $method`: $($r.error)" }
+    , $r.ok
+}
+$i = [Diagnostics.ProcessStartInfo]::new((Resolve-Path 'target\debug\examples\node.exe'))
+$i.ArgumentList.Add("$out\office"); $i.ArgumentList.Add('Office PC'); $i.ArgumentList.Add('host')
+$i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.UseShellExecute = $false
+$office = [Diagnostics.Process]::Start($i)
+$office.StandardInput.WriteLine('host.pair_begin')
+$link = ($office.StandardOutput.ReadLine().Substring(2) | ConvertFrom-Json).link
+Api 'client.pair' @{ target = $link } | Out-Null
+$h = $null
+Check 'sees the printers of the other computer' (Wait-Until 30 { $script:h = (Api 'client.hosts')[0]; $h.printers.Count -gt 0 })
+$p = $h.printers | Where-Object { $_.info.name -like '*Colour*' } | Select-Object -First 1
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$q = Api 'queue.add' @{ host_id = $h.id; printer_id = $p.info.id }
+"  added in $([int]$clock.Elapsed.TotalSeconds) s: $($q | ConvertTo-Json -Compress)"
+Get-Printer | Format-Table Name, DriverName, PortName, Shared
+$there = [bool](Get-Printer -Name $q.os_name -ErrorAction SilentlyContinue)
+Check 'the printer is on the list of Windows' $there
+if ($there) {
+    'Hello from an ordinary program' | Out-Printer -Name $q.os_name
+    Check 'an ordinary program prints on the other computer' (Wait-Until 60 { (Get-ChildItem "$out\office\paper" -ErrorAction SilentlyContinue).Count -ge 1 })
+    Get-ChildItem "$out\office\paper" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "  $($_.Name) $($_.Length)" }
+    Start-Sleep 7
+    Check 'it is not shared onwards' (-not ((Api 'host.printers') | Where-Object { $_.info.name -eq $q.os_name -and $_.shareable }))
+}
+
 '==== the service is killed'
 Get-CimInstance Win32_Service -Filter "Name='Jambatan'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Send | Out-Null
@@ -104,5 +136,6 @@ Start-Process "$env:ProgramFiles\Jambatan\uninstall.exe" -ArgumentList '/S', "_?
 Check 'service is gone' (-not (Get-Service Jambatan -ErrorAction SilentlyContinue))
 Check 'program is gone' (-not (Test-Path $exe))
 Check 'settings are kept' (Test-Path "$env:ProgramData\Jambatan\config.json")
+$office.Kill()
 Remove-Item "$out\two" -Recurse -Force
 if ($failed) { throw "failed: $($failed -join ', ')" }
