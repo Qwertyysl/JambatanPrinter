@@ -60,6 +60,8 @@ struct Live {
     wake: Arc<Notify>,
     /// Something is in the outbox.
     work: Arc<Notify>,
+    /// The host announced another address while it was connected.
+    moved: Arc<Notify>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -179,10 +181,12 @@ pub fn seen(n: &Arc<Inner>, info: &EndpointInfo) {
         e.addr = Some(addr);
         e.tried = false;
     }
-    if let Some(l) = lock(&n.client.live).get(&id)
-        && l.link != Link::Online
-    {
-        l.wake.notify_one();
+    if let Some(l) = lock(&n.client.live).get(&id) {
+        if l.link == Link::Online {
+            l.moved.notify_one();
+        } else {
+            l.wake.notify_one();
+        }
     }
     n.touch();
 }
@@ -328,13 +332,31 @@ async fn session(n: &Arc<Inner>, host: &Host, work: &Arc<Notify>) -> Result<()> 
     tracing::info!(host = host.name, "connected");
 
     let _sender = AbortOnDrop(tokio::spawn(deliver(n.clone(), id.clone(), conn.clone(), work.clone())));
-    // Hearing the host does not prove that it hears us.
+    // Hearing the host does not prove that it hears us. A host that announces
+    // another address has probably left the old one, so it gets less time.
+    let moved = lock(&n.client.live).get(&id).context("removed")?.moved.clone();
     let _pulse = AbortOnDrop(tokio::spawn({
         let conn = conn.clone();
         async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                if !matches!(tokio::time::timeout(Duration::from_secs(8), wire::ask(&conn, &Request::Ping)).await, Ok(Ok(_))) {
+                let hurry = tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(3)) => false,
+                    _ = moved.notified() => true,
+                };
+                let limit = async {
+                    if !hurry {
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_secs(8)) => return,
+                            _ = moved.notified() => {}
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                };
+                let alive = tokio::select! {
+                    r = wire::ask(&conn, &Request::Ping) => r.is_ok(),
+                    _ = limit => false,
+                };
+                if !alive {
                     conn.close(0u32.into(), b"silent");
                     return;
                 }

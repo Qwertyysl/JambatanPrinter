@@ -1,5 +1,7 @@
 target/
-dist/
+dist/*
+!dist/Jambatan-Setup.exe
+!dist/Jambatan.apk
 *.log
 .gradle/
 apps/android/**/build/

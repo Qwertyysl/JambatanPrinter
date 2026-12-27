@@ -151,14 +151,10 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
         // The driver gives no range. Ask it anyway and look at the result.
         None => (size.w_um, size.h_um),
     };
-    let fits = |d: &DevMode| measure(p, d).is_ok_and(|m| m.is_size(w, h));
-    let mut d = dm.clone();
-    if d.set_custom_paper(w, h)
-        && let Ok(d) = checked(p, &d)
-        && fits(&d)
-    {
+    if let Some(d) = with_size(p, dm, w, h) {
         return Ok(d);
     }
+    let fits = |d: &DevMode| measure(p, d).is_ok_and(|m| m.is_size(w, h));
     match custom_by_ticket(p, dm, w, h) {
         Ok(d) if fits(&d) => return Ok(d),
         Ok(_) => tracing::info!("the driver took the size in its ticket but not for printing"),
@@ -196,6 +192,16 @@ fn set_media(p: &Printer, dm: &DevMode, caps: &Caps, size: &MediaSize) -> Result
         w as f64 / 1000.0,
         h as f64 / 1000.0
     )
+}
+
+/// Asks for a size directly, and looks whether the paper really gets it.
+pub(super) fn with_size(p: &Printer, dm: &DevMode, w: u32, h: u32) -> Option<DevMode> {
+    let mut d = dm.clone();
+    if !d.set_custom_paper(w, h) {
+        return None;
+    }
+    let d = checked(p, &d).ok()?;
+    measure(p, &d).is_ok_and(|m| m.is_size(w, h)).then_some(d)
 }
 
 /// Newer drivers keep a custom size among their own settings, which only

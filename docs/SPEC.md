@@ -32,7 +32,7 @@ One computer (the **host**) has the printer. Phones and other computers (the **c
 
 | # | Question | Result |
 |---|---|---|
-| P1 | Can two iroh endpoints find each other on a LAN with **no internet and no relay**, by key only, and recover when addresses change? (Linux network namespaces, bridge, mDNS) | **Yes.** Host IP changed: working again 3.5 s later. Both moved to a different subnet ("router swapped"): 3.4 s. Link down 5 s: 1.4 s after link-up. About 3 s of the first two is our own dead-connection timeout; the reconnect itself took 0.3–0.4 s **[V]** |
+| P1 | Can two iroh endpoints find each other on a LAN with **no internet and no relay**, by key only, and recover when addresses change? (Linux network namespaces, bridge, mDNS) | **Yes.** Host IP changed: working again 3.5 s later. Both moved to a different subnet ("router swapped"): 3.4 s. Link down 5 s: 1.4 s after link-up. About 3 s of the first two is our own dead-connection timeout; the reconnect itself took 0.3–0.4 s **[V: prototype; see §16 for the product]** |
 | P2 | Does the networking stack cross-compile for Android arm64 (NDK 28.2, API 26)? | **Yes** **[V]** |
 | P3 | Does a Rust GUI + PDF renderer cross-compile to one Windows `.exe`? | **Yes**, 6.6 MB **[V]** |
 | P4 | Does the Microsoft IPP Class Driver accept our software IPP server on `127.0.0.1`? | **Yes.** Tested on Windows Server 2025 after version 1 of this document: `Add-Printer -IppURL` creates the queue with the driver that Windows already has, and jobs from programs arrive as PDF or PWG raster **[V: `tests/windows/agent.ps1`]** |
@@ -52,7 +52,9 @@ One computer (the **host**) has the printer. Phones and other computers (the **c
 
 **Driver survey.** The capability model was run against 12,385 printer descriptions (PPD files of the Linux driver collections): none lost a choice; 8,322 offer custom paper and 5,099 take typed values. Windows vendor drivers were **not** surveyed; they need the printers' own installers. The Windows side was tested with nine drivers that ship with Windows.
 
-**Not tested yet:** real printers of any brand, Windows vendor drivers, a real phone, Windows 10 and 11 desktop editions, networks between different providers, Wi-Fi that filters multicast.
+**Two internets.** Printing between networks that cannot reach each other, and hosts that move between them, were tested with the shared core in Linux network namespaces, through an own relay and through iroh's public relays. The emulator test changes from Wi-Fi to mobile data, but both reach the computer through the same machine.
+
+**Not tested yet:** real printers of any brand, Windows vendor drivers, a real phone (the emulator runs the x86-64 library; the ARM ones have only been built), Windows 10 and 11 desktop editions, networks of two real providers, Wi-Fi that filters multicast.
 
 ---
 
@@ -295,7 +297,7 @@ Public relays limit the speed of each connection; n0 does not publish the limit 
 
 ### 7.5 Reconnect rules
 
-* The client holds one connection with a 3 s keep-alive, a 10 s idle timeout, and per path a 2 s keep-alive and 6 s timeout, so that a dead path is noticed quickly. A separate watcher asks the host every 3 s whether it still answers.
+* The client holds one connection with a 3 s keep-alive, a 10 s idle timeout, and per path a 2 s keep-alive and 6 s timeout, so that a dead path is noticed quickly. A separate watcher asks the host every 3 s whether it still answers and waits up to 8 s, or 2 s once the host has announced another address.
 * Reconnect immediately on: OS network-change event, multicast sighting of a paired host, user action, new job. Otherwise back off 1, 2, 4 … 30 s, forever.
 * Android does not let native code watch interfaces reliably; Kotlin's `NetworkCallback` calls iroh's `network_change()`.
 * The host never "gives up" either: the engine watches its own endpoint and rebuilds it if it dies.
@@ -373,7 +375,7 @@ If the client changes nothing, no conversion happens and the host's settings are
 * The range comes from `DC_MINEXTENT`/`DC_MAXEXTENT` (Windows) or the PPD's custom range (CUPS) and is sent to the client. The client shows width × height fields in mm, checks the range, and can save named sizes ("Receipt 80 × 200"). Saved sizes appear in Android's normal print dialog.
 * Applying: (1) a driver paper within 1 mm is used directly; (2) otherwise `DMPAPER_USER` with width and length; (3) the result is **verified** by asking the driver for the physical page size; (4) if the driver ignored it, a form is created with `AddFormW` and selected; (5) if it still refuses, the job **fails with a clear message** instead of wasting paper.
 * Version 4 drivers take the size through the PrintTicket (`psk:CustomMediaSize`) instead.
-* Limit: a printer whose driver has no custom range cannot print custom sizes from the host either. Such drivers still report `DC_MINEXTENT`/`DC_MAXEXTENT`, namely the bounds of their named papers **[V: CI, eight drivers of Windows]**. Jambatan recognises this and does not offer the field.
+* Limit: a printer whose driver has no custom range cannot print custom sizes from the host either. Such drivers still report `DC_MINEXTENT`/`DC_MAXEXTENT`, namely the bounds of their named papers **[V: CI, six drivers of Windows]**. When the range is no larger than the named papers, Jambatan asks the driver for one unlisted size and offers the field only if the page really gets it. The older "MS Publisher Imagesetter" driver was seen to print 80 × 200 mm.
 
 ### 9.5 Colour
 
@@ -538,7 +540,7 @@ Wording rule: no IP addresses, keys or ports on normal screens. "Waiting for *Sh
 | App on the phone | none | 46 MB PSS (Android 15 emulator) |
 | Window start | < 1 s | not measured |
 | LAN discovery | < 3 s | 0.4 s to pair on one switch (Linux namespaces) |
-| Recovery after network change | < 10 s | 0.1 to 11 s until the page is out; the longest is a new address on the same switch |
+| Recovery after network change | < 10 s | 0.1 to 4.2 s until the page is out |
 | Submit overhead before first page | < 2 s for a 1 MB PDF on LAN | not measured |
 | Render | > 1 page/s at 300 dpi A4 | not measured |
 

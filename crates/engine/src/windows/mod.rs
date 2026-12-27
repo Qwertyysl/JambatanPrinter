@@ -199,9 +199,18 @@ impl Printer {
             || papers.iter().all(|m| m.h_um > h0 + 200)
             || papers.iter().all(|m| m.w_um + 200 < w1)
             || papers.iter().all(|m| m.h_um + 200 < h1);
+        // Some are honest about their range and still have no such entry. So
+        // the last question is for a size that is not on the list.
+        let unlisted = || {
+            let size = |i| (w0 + (w1 - w0) / 23 * i, h0 + (h1 - h0) / 23 * i);
+            let near = |a: u32, b: u32| a.abs_diff(b) < 5_000;
+            let named = |w, h| papers.iter().any(|m| (near(m.w_um, w) && near(m.h_um, h)) || (near(m.w_um, h) && near(m.h_um, w)));
+            (4..20).map(size).find(|&(w, h)| !named(w, h))
+        };
         let real = beyond
             || self.array::<u16>(DC_PAPERS, 1, now).contains(&(DMPAPER_USER as u16))
-            || gdi::size_in_ticket(self, dm, w1, h1);
+            || gdi::size_in_ticket(self, dm, w1, h1)
+            || unlisted().is_some_and(|(w, h)| gdi::with_size(self, dm, w, h).is_some());
         real.then_some(CustomMedia { min_w_um: w0, max_w_um: w1, min_h_um: h0, max_h_um: h1 })
     }
 
