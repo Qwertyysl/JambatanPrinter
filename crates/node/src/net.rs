@@ -10,6 +10,7 @@ use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use jambatan_core::proto::ALPN;
 use n0_future::StreamExt;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Name of the multicast service. Fits the 15 characters that DNS-SD allows.
@@ -68,7 +69,8 @@ fn multicast(n: &Inner, ep: &Endpoint) -> Result<MdnsAddressLookup> {
     Ok(watcher)
 }
 
-/// Never returns. Whatever goes wrong, it builds the endpoint again.
+/// Whatever goes wrong, it builds the endpoint again, until the device is shut
+/// down.
 pub async fn run(n: Arc<Inner>) {
     tokio::spawn(notice_sleep(n.clone()));
     let mut wait = 1;
@@ -108,7 +110,12 @@ pub async fn run(n: Arc<Inner>) {
         }
         tokio::select! {
             _ = n.net_restart.notified() => tracing::info!("network settings changed"),
-            _ = ep.closed() => tracing::warn!("the endpoint closed by itself"),
+            _ = ep.closed() => {
+                if n.closing.load(Ordering::Relaxed) {
+                    return;
+                }
+                tracing::warn!("the endpoint closed by itself")
+            }
             // The accept loop only ends together with the endpoint.
             Some(_) = tasks.join_next() => tracing::warn!("a network task ended"),
         }

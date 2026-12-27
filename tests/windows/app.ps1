@@ -150,10 +150,35 @@ Check 'it opens again' (Wait-Until 15 { [bool](Get-Process jambatan | Where-Obje
 $c = Get-Content "$env:ProgramData\Jambatan\config.json" -Raw | ConvertFrom-Json
 Stop-Service Jambatan
 $c.PSObject.Properties.Remove('role'); $c | ConvertTo-Json -Depth 9 | Set-Content "$env:ProgramData\Jambatan\config.json"
-$hold = Get-Service Jambatan; $hold.ServiceHandle | Out-Null
+# Somebody looks at the service, so Windows could not delete and make it anew.
+$look = (Get-Service Jambatan).ServiceHandle
 Start-Process (Resolve-Path 'dist\Jambatan-Setup.exe') -ArgumentList '/S' -Wait
 Check 'still a server, and the same one' (Wait-Until 20 { $n = Jambatan status | ConvertFrom-Json; $n.is_host -and $n.id -eq $id })
-$hold.Dispose()
+$look.Dispose()
+
+'==== a new version'
+if ($env:JAMBATAN_TEST_UPDATES) {
+    # This build looks for releases here and trusts the key made for this run.
+    New-Item -ItemType Directory -Force "$out\release" | Out-Null
+    Copy-Item dist\Jambatan-Setup.exe "$out\release"
+    'not a real one' | Set-Content "$out\release\Jambatan.apk"
+    python installer\sign.py "$out\release" 9.9.9 key.pem
+    $server = Start-Process python -ArgumentList 'tests\release_server.py', "$out\release", '8099' -PassThru -WindowStyle Hidden
+    Check 'finds the release' (Wait-Until 10 { (Api 'update.check').newer -eq '9.9.9' })
+    $before = @(Get-Process jambatan).Id
+    Start-Process $exe -ArgumentList 'update'
+    Check 'the service, the icon and the window are new' (Wait-Until 60 {
+        $new = Get-Process jambatan -ErrorAction SilentlyContinue | Where-Object Id -notin $before
+        ($new | Where-Object MainWindowTitle -eq 'Jambatan') -and ($new | Where-Object SessionId -eq 0) -and (Processes ' background' | Where-Object ProcessId -in $new.Id)
+    })
+    Check 'nothing else has changed' (Wait-Until 20 { $n = Jambatan status | ConvertFrom-Json; $n.is_host -and $n.id -eq $id })
+    Stop-Process $server
+    Remove-Item "$out\release" -Recurse -Force
+} else {
+    $u = Api 'update.check'
+    $u | ConvertTo-Json -Compress
+    Check 'reads the release on GitHub' ($u -and -not $u.error)
+}
 
 '==== as a client'
 Api 'settings.set' @{ role = 'client' }
@@ -172,5 +197,10 @@ Check 'service is gone' (-not (Get-Service Jambatan -ErrorAction SilentlyContinu
 Check 'program is gone' (-not (Test-Path $exe))
 Check 'settings are kept' (Test-Path "$env:ProgramData\Jambatan\config.json")
 $office.Kill()
+# Whoever does without the service and the firewall rule keeps it that way.
+Start-Process (Resolve-Path 'dist\Jambatan-Setup.exe') -ArgumentList '/S /UPDATE' -Wait
+Check 'an update adds no service' ((Test-Path $exe) -and -not (Get-Service Jambatan -ErrorAction SilentlyContinue))
+Check 'and no firewall rule' (-not (Get-NetFirewallRule -DisplayName Jambatan -ErrorAction SilentlyContinue))
+Start-Process "$env:ProgramFiles\Jambatan\uninstall.exe" -ArgumentList '/S', "_?=$env:ProgramFiles\Jambatan" -Wait
 Remove-Item "$out\two" -Recurse -Force
 if ($failed) { throw "failed: $($failed -join ', ')" }

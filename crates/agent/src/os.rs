@@ -48,7 +48,12 @@ pub async fn add(q: &Queue, driver: Option<&str>) -> Result<()> {
         .await
         .map(drop);
     }
-    powershell("Add-Printer -Name $env:J_NAME -IppURL $env:J_URL", &[("J_NAME", &q.os_name), ("J_URL", &uri(q, "http"))])
+    // The first releases of Windows 10 cannot do this.
+    const SCRIPT: &str = "\
+        if (-not (Get-Command Add-Printer).Parameters.ContainsKey('IppURL')) { \
+            throw 'This Windows is too old to add the printer. Install the updates of Windows, or print files from the window of Jambatan.' }; \
+        Add-Printer -Name $env:J_NAME -IppURL $env:J_URL";
+    powershell(SCRIPT, &[("J_NAME", &q.os_name), ("J_URL", &uri(q, "http"))])
         .await
         .map(drop)
 }

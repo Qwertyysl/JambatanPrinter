@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Uses the app on an emulator as a person would.
 
-run.py <app.apk> <printing.apk> <node example> <output folder>
+run.py <app.apk> <printing.apk> <node example> <output folder> [<release>]
+
+With the folder of a release, the app also updates itself to it.
 """
 import json, os, re, subprocess, sys, tempfile, threading, queue, time
 import xml.etree.ElementTree as ET
 
 APK, PRINTING, NODE, OUT = sys.argv[1:5]
+RELEASE = sys.argv[5] if len(sys.argv) > 5 else None
 os.makedirs(OUT, exist_ok=True)
 work = tempfile.mkdtemp()
 failed = []
@@ -127,6 +130,29 @@ def share(name):
     shell(f"am start -f 0x10008000 -n test.printing/.Main --es share {name}")
 
 
+def update():
+    server = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "../release_server.py"), RELEASE, "8099"])
+    try:
+        shell("appops set app.jambatan REQUEST_INSTALL_PACKAGES allow")
+        when = lambda: shell("dumpsys package app.jambatan | grep lastUpdateTime")
+        before = when()
+        shell("am start -W -n app.jambatan/.MainActivity --ei page 2")
+        tap("Look for updates", scroll=True)
+        check("tells about the new version", wait("Version 9.9.9 is out") is not None)
+        picture("13-update")
+        tap("Update")
+        # The app's own button goes while it loads, so this one is Android's.
+        time.sleep(3)
+        check("Android asks", until(30, lambda: "PackageInstaller" in shell("dumpsys activity activities | grep -m1 ResumedActivity", check=False)))
+        picture("14-installer")
+        tap("Update")
+        check("the new version is installed", until(60, lambda: when() != before))
+        tap("Open", 20)
+        check("and knows its computer", wait("Virtual Colour Printer", 60) is not None)
+    finally:
+        server.kill()
+
+
 def main(pc):
     link = pc.ask("host.pair_begin")["link"]
     shell("rm -f /sdcard/Download/*.pdf; content delete --uri content://media/external/downloads", check=False)
@@ -232,6 +258,10 @@ def main(pc):
     shell("am start -W -n app.jambatan/.MainActivity --ei page 1")
     time.sleep(3)
     picture("10-jobs")
+
+    if RELEASE:
+        print("==== a new version", flush=True)
+        update()
 
     print("==== Malay", flush=True)
     shell("cmd locale set-app-locales app.jambatan --user 0 --locales ms", check=False)

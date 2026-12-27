@@ -5,10 +5,12 @@ Unicode true
 !include x64.nsh
 !include LogicLib.nsh
 !include Sections.nsh
+!include FileFunc.nsh
 
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Jambatan"
 Name "Jambatan"
 OutFile "${OUT}"
+Var Update
 InstallDir "$PROGRAMFILES64\Jambatan"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -50,14 +52,6 @@ LangString NOSERVICE ${LANG_ENGLISH} "The Windows service could not be started, 
 LangString NOSERVICE ${LANG_MALAY} "Servis Windows tidak dapat dimulakan, jadi Jambatan hanya berfungsi semasa anda log masuk. Buka Tetapan dalam Jambatan untuk cuba lagi."
 LangString KEEPDATA ${LANG_ENGLISH} "Also delete the settings, allowed devices and print history?"
 LangString KEEPDATA ${LANG_MALAY} "Padam juga tetapan, peranti yang dibenarkan dan sejarah cetakan?"
-
-Function .onInit
-  ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "$(NEEDS64)"
-    Abort
-  ${EndIf}
-  SetRegView 64
-FunctionEnd
 
 Function un.onInit
   SetRegView 64
@@ -125,6 +119,38 @@ Section -Clean
     Pop $0
   ${EndIf}
 SectionEnd
+
+Function .onInit
+  ${IfNot} ${RunningX64}
+    MessageBox MB_ICONSTOP "$(NEEDS64)"
+    Abort
+  ${EndIf}
+  SetRegView 64
+  ; The app updates itself with /S /UPDATE. That keeps what was chosen when it
+  ; was installed, and opens the window again.
+  ${GetParameters} $1
+  ClearErrors
+  ${GetOptions} $1 "/UPDATE" $2
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+    nsExec::Exec '"$SYSDIR\sc.exe" query Jambatan'
+    Pop $0
+    ${If} $0 != 0
+      !insertmacro UnselectSection ${S_SERVICE}
+    ${EndIf}
+    nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall show rule name="Jambatan"'
+    Pop $0
+    ${If} $0 != 0
+      !insertmacro UnselectSection ${S_FIREWALL}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $Update == 1
+    Call OpenWindow
+  ${EndIf}
+FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${S_MAIN} "$(D_MAIN)"

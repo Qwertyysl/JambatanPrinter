@@ -126,6 +126,12 @@ impl Node {
                 Value::Null
             }
 
+            "update.state" => serde_json::to_value(crate::lock(&n.update).clone())?,
+            "update.check" => {
+                crate::update::look(n).await?;
+                serde_json::to_value(crate::lock(&n.update).clone())?
+            }
+            "update.fetch" => json!({ "path": crate::update::load(n).await? }),
             "host.printers" => serde_json::to_value(n.hosted())?,
             "host.refresh" => {
                 n.refresh_printers();

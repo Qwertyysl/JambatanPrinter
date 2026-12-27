@@ -3,6 +3,7 @@
 
 mod choose;
 mod jobs;
+mod picture;
 mod place;
 mod role;
 mod settings;
@@ -54,6 +55,8 @@ pub struct Snap {
     pub refused: HashMap<String, String>,
     pub host_jobs: Vec<Job>,
     pub my_jobs: Vec<Value>,
+    /// What is known about new versions.
+    pub update: Value,
     #[cfg(windows)]
     pub service: crate::service::Health,
 }
@@ -74,6 +77,8 @@ pub struct Link {
     snap: Arc<Mutex<Snap>>,
     notes: Arc<Mutex<Vec<(Instant, bool, String)>>>,
     busy: Arc<Mutex<Vec<String>>>,
+    /// How much of an update is here, and how much there is.
+    loaded: Arc<Mutex<(u64, u64)>>,
     ctx: egui::Context,
 }
 
@@ -177,6 +182,7 @@ fn fetch(a: &Api) -> Result<Snap> {
         refused: a.get("queue.refused").unwrap_or_default(),
         host_jobs: list(a, "host.jobs"),
         my_jobs: list(a, "client.jobs"),
+        update: a.call("update.state", Value::Null)?,
         #[cfg(windows)]
         service: crate::service::health(),
     })
@@ -231,7 +237,7 @@ pub fn run(what: &str) -> Result<()> {
         options,
         Box::new(move |cc| {
             style::set_up(&cc.egui_ctx);
-            let link = Link { snap: Arc::default(), notes: Arc::default(), busy: Arc::default(), ctx: cc.egui_ctx.clone() };
+            let link = Link { snap: Arc::default(), notes: Arc::default(), busy: Arc::default(), loaded: Arc::default(), ctx: cc.egui_ctx.clone() };
             // The icon next to the clock belongs to every session; a second one
             // ends by itself.
             #[cfg(windows)]
@@ -320,6 +326,7 @@ impl eframe::App for App {
                     });
                     return;
                 }
+                update(ui, &self.link, &snap, || place::Place { page: self.page, size: self.size }.save());
                 match self.page {
                     Page::Share => share::show(ui, &self.link, &snap, &mut self.share),
                     Page::Use => using::show(ui, &self.link, &snap, &mut self.using, &mut self.choose),
@@ -338,6 +345,39 @@ impl eframe::App for App {
         self.dropped(&ctx, &snap);
         self.notes(&ctx);
     }
+}
+
+/// Tells about a new version, on every page.
+/// `keep` is called before the installer ends this program.
+fn update(ui: &mut egui::Ui, link: &Link, snap: &Snap, keep: impl FnOnce()) {
+    let Some(v) = snap.update["newer"].as_str() else { return };
+    egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(6).inner_margin(12).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.set_min_width(ui.available_width());
+            if link.is_busy("update") {
+                let (got, size) = *lock(&link.loaded);
+                ui.spinner();
+                ui.label(match (got * 100).checked_div(size) {
+                    None => t("Menyemak…", "Checking…").to_string(),
+                    Some(100) => t("Memasang… Jambatan akan dibuka semula sendiri.", "Installing… Jambatan opens again by itself.").to_string(),
+                    Some(p) => format!("{} {p} %", t("Memuat turun", "Downloading")),
+                });
+                return;
+            }
+            ui.label(RichText::new(format!("{} {v}", t("Ada versi baharu:", "There is a new version:"))).strong());
+            if style::primary(ui, t("Kemas kini", "Update")).clicked() {
+                keep();
+                *lock(&link.loaded) = (0, 0);
+                link.work("update", |l, _| {
+                    crate::update::install(|got, size| {
+                        *lock(&l.loaded) = (got.min(size), size);
+                        l.ctx.request_repaint();
+                    })
+                });
+            }
+        });
+    });
+    ui.add_space(12.0);
 }
 
 impl App {

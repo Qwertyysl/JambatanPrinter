@@ -111,7 +111,31 @@ pub fn show(ui: &mut Ui, link: &Link, snap: &Snap, state: &mut State) {
             Ok(())
         });
     }
-    ui.label(RichText::new(format!("Jambatan {}", snap.status["version"].as_str().unwrap_or_default())).weak().small());
+    if jambatan_node::update::SUPPORTED {
+        style::section(ui, t("Versi", "Version"));
+        style::row(ui, |ui| version(ui, link, snap));
+    }
+}
+
+fn version(ui: &mut Ui, link: &Link, snap: &Snap) {
+    ui.horizontal(|ui| {
+        ui.label(format!("Jambatan {}", snap.status["version"].as_str().unwrap_or_default()));
+        if link.is_busy("look") {
+            ui.spinner();
+        } else if ui.button(t("Semak versi baharu", "Look for a new version")).clicked() {
+            link.work("look", |l, a| {
+                let r = a.call("update.check", json!(null))?;
+                if r["newer"].is_null() {
+                    l.note(true, t("Ini versi terkini.", "This is the latest version."));
+                }
+                Ok(())
+            });
+        }
+    });
+    let mut on = snap.config.check_updates;
+    if ui.checkbox(&mut on, t("Semak di GitHub sekali sehari", "Look on GitHub once a day")).changed() {
+        link.call("settings.set", json!({ "check_updates": on }));
+    }
 }
 
 /// Whether Jambatan starts with the computer.

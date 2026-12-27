@@ -1,6 +1,6 @@
 //! What this computer is for: the first question, before anything else.
 
-use super::{Link, style};
+use super::{Link, picture, style};
 use crate::lang::t;
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, StrokeKind, Ui, vec2};
 use jambatan_node::Role;
@@ -36,7 +36,7 @@ pub fn choose(ui: &mut Ui, link: &Link) {
     ui.add_space(24.0);
     let whole = ui.available_width();
     let width = ((whole - GAP) / 2.0).min(380.0);
-    let height = (ui.available_height() - 70.0).clamp(180.0, 300.0);
+    let height = (ui.available_height() - 70.0).clamp(200.0, 325.0);
     let busy = link.is_busy("role");
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
@@ -62,6 +62,12 @@ fn card(ui: &mut Ui, r: Role, size: egui::Vec2) -> bool {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name(r)));
     let hot = resp.hovered() || resp.has_focus();
     let v = ui.visuals();
+    let line = match (hot, v.dark_mode) {
+        (true, _) => Color32::WHITE,
+        (_, true) => Color32::from_rgb(0x5a, 0xb9, 0xbd),
+        _ => style::ACCENT,
+    };
+    let paper = if hot { Color32::from_white_alpha(50) } else { v.faint_bg_color };
     let (fill, edge, head, text) = if hot {
         (style::ACCENT, style::ACCENT, Color32::WHITE, Color32::WHITE)
     } else {
@@ -69,7 +75,13 @@ fn card(ui: &mut Ui, r: Role, size: egui::Vec2) -> bool {
     };
     ui.painter().rect(rect, CornerRadius::same(8), fill, Stroke::new(2.0, edge), StrokeKind::Inside);
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(24.0)).layout(egui::Layout::top_down(egui::Align::Min)));
-    inner.add_space((size.y * 0.5 - 70.0).max(0.0));
+    // What the words below need stays free.
+    let space = vec2(size.x - 48.0, (size.y - 48.0 - 124.0).min(130.0));
+    if space.y > 30.0 {
+        let (area, _) = inner.allocate_exact_size(space, Sense::hover());
+        picture::draw(inner.painter(), area, r, line, fill, paper);
+        inner.add_space(14.0);
+    }
     inner.add(egui::Label::new(RichText::new(name(r)).size(34.0).strong().color(head)).selectable(false));
     inner.add(egui::Label::new(RichText::new(meaning(r)).size(15.5).color(text)).selectable(false).wrap());
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()

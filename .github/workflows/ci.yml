@@ -61,6 +61,10 @@ jobs:
           - name: app 2022
             os: windows-2022
             run: |
+              # This one looks for new versions on the machine itself.
+              openssl genrsa -out key.pem 2048
+              openssl rsa -in key.pem -RSAPublicKey_out -outform DER -out key.der
+              $env:JAMBATAN_TEST_UPDATES = "http://127.0.0.1:8099 $([Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\key.der")))"
               if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
               cargo build -p jambatan-node --example node
               if ($LASTEXITCODE) { exit 1 }
@@ -112,6 +116,12 @@ jobs:
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
           cargo install cargo-ndk --version 4.1.2 --locked
           (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+      - name: look for new versions on this machine
+        if: matrix.name == 'emulator'
+        run: |
+          openssl genrsa -out key.pem 2048
+          openssl rsa -in key.pem -RSAPublicKey_out -outform DER -out key.der
+          echo "JAMBATAN_TEST_UPDATES=http://10.0.2.2:8099 $(base64 -w0 key.der)" >> "$GITHUB_ENV"
       - run: ./gradlew ${{ matrix.build }} --console=plain
         working-directory: apps/android
       - run: mkdir -p out && cp apps/android/app/build/outputs/apk/release/app-release.apk out/
@@ -129,7 +139,9 @@ jobs:
           emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > out/emulator.log 2>&1 &
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 2; done'
           sleep 15
-          python3 tests/android/run.py out/app-release.apk tests/android/printing/build/outputs/apk/debug/printing-debug.apk target/debug/examples/node out
+          mkdir release && cp out/app-release.apk release/Jambatan.apk && echo "not a real one" > release/Jambatan-Setup.exe
+          python3 installer/sign.py release 9.9.9 key.pem
+          python3 tests/android/run.py out/app-release.apk tests/android/printing/build/outputs/apk/debug/printing-debug.apk target/debug/examples/node out release
           # The one that people install, against a computer with the code of today.
           python3 tests/android/run.py dist/Jambatan.apk tests/android/printing/build/outputs/apk/debug/printing-debug.apk target/debug/examples/node out/dist
       - uses: actions/upload-artifact@v4

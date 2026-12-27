@@ -115,4 +115,9 @@
     <string name="print_service">Cetak dari aplikasi lain</string>
     <string name="print_service_about">Jambatan perlu dihidupkan dalam tetapan cetakan Android.</string>
     <string name="version">Jambatan %1$s</string>
+    <string name="update">Kemas kini</string>
+    <string name="update_there">Versi %1$s sudah keluar</string>
+    <string name="update_none">Ini versi terkini</string>
+    <string name="update_look">Semak kemas kini</string>
+    <string name="update_daily">Semak di GitHub sekali sehari</string>
 </resources>

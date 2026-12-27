@@ -5,6 +5,7 @@
 //!   window is closed, unless the Windows service does that already
 //! * `service`: started by Windows, works before anyone logs in
 //! * `install-service`: makes that service, for the installer
+//! * `update`: loads the latest release and installs it
 //! * `serve`: the same in a console, for Linux and for looking at the log
 //! * `driver`: started by the above to ask printer drivers
 //! * `print`, `printers`, `status`: for scripts
@@ -18,6 +19,7 @@ mod server;
 #[cfg(windows)]
 mod service;
 mod ui;
+mod update;
 
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -37,6 +39,7 @@ fn main() -> std::process::ExitCode {
         ["service"] => service::run(),
         #[cfg(windows)]
         ["install-service"] => service::install(),
+        ["update"] => update::install(|_, _| {}),
         ["serve"] => server::run_in_console(),
         ["driver", dir, whose] => {
             server::answer_for_drivers(dir.as_ref(), whose == "service");

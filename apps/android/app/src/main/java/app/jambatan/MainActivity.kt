@@ -16,7 +16,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -191,19 +190,22 @@ private fun Main(page: Int, go: (Int) -> Unit, invitation: String?, answered: ()
     ) { inner ->
         state.error?.let { Text(it, Modifier.padding(inner).padding(16.dp), color = MaterialTheme.colorScheme.error) }
         if (!state.ready) return@Scaffold
-        when (page) {
-            0 -> Printers(state, inner, scanNow, ::pair, ::act)
-            1 -> Jobs(state.jobs, inner, ::act)
-            else -> SettingsPage(inner, ::act)
+        Column(Modifier.padding(inner)) {
+            UpdateRow(state.update)
+            when (page) {
+                0 -> Printers(state, scanNow, ::pair, ::act)
+                1 -> Jobs(state.jobs, ::act)
+                else -> SettingsPage(::act)
+            }
         }
     }
 }
 
 @Composable
-private fun Printers(state: Snapshot, inner: PaddingValues, scan: () -> Unit, pair: (String) -> Unit, act: (String, JSONObject) -> Unit) {
+private fun Printers(state: Snapshot, scan: () -> Unit, pair: (String) -> Unit, act: (String, JSONObject) -> Unit) {
     val context = LocalContext.current
     val nearby = state.nearby.filter { !it.known }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = inner) {
+    LazyColumn(Modifier.fillMaxSize()) {
         if (state.hosts.isEmpty()) {
             item {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -290,12 +292,12 @@ private fun PasteLink(pair: (String) -> Unit) {
 }
 
 @Composable
-private fun Jobs(jobs: List<Job>, inner: PaddingValues, act: (String, JSONObject) -> Unit) {
+private fun Jobs(jobs: List<Job>, act: (String, JSONObject) -> Unit) {
     if (jobs.isEmpty()) {
-        Text(stringResource(R.string.no_jobs), Modifier.padding(inner).padding(16.dp))
+        Text(stringResource(R.string.no_jobs), Modifier.padding(16.dp))
         return
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = inner) {
+    LazyColumn(Modifier.fillMaxSize()) {
         items(jobs, { it.id }) { j ->
             val id = JSONObject().put("id", j.id)
             ListItem(
@@ -328,7 +330,7 @@ private fun Jobs(jobs: List<Job>, inner: PaddingValues, act: (String, JSONObject
 }
 
 @Composable
-private fun SettingsPage(inner: PaddingValues, act: (String, JSONObject) -> Unit) {
+private fun SettingsPage(act: (String, JSONObject) -> Unit) {
     val context = LocalContext.current
     var config by remember { mutableStateOf<JSONObject?>(null) }
     LaunchedEffect(Unit) {
@@ -343,7 +345,7 @@ private fun SettingsPage(inner: PaddingValues, act: (String, JSONObject) -> Unit
     var internet by rememberSaveable { mutableStateOf(now.optString("internet")) }
     var url by rememberSaveable { mutableStateOf(now.optString("relay_url")) }
     var token by rememberSaveable { mutableStateOf(now.optString("relay_token")) }
-    Column(Modifier.padding(inner).verticalScroll(rememberScrollState())) {
+    Column(Modifier.verticalScroll(rememberScrollState())) {
         OutlinedTextField(
             name, { name = it }, Modifier.fillMaxWidth().padding(16.dp),
             label = { Text(stringResource(R.string.phone_name)) },
@@ -378,11 +380,7 @@ private fun SettingsPage(inner: PaddingValues, act: (String, JSONObject) -> Unit
             supportingContent = { Text(stringResource(R.string.print_service_about)) },
             modifier = Modifier.clickable { context.startActivity(Intent(System.ACTION_PRINT_SETTINGS)) },
         )
-        Text(
-            stringResource(R.string.version, BuildConfig.VERSION_NAME),
-            Modifier.padding(16.dp),
-            style = MaterialTheme.typography.bodySmall,
-        )
+        VersionRows(now.optBoolean("check_updates"), act)
     }
 }
 

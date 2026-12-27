@@ -116,4 +116,9 @@
     <string name="print_service">Print from other apps</string>
     <string name="print_service_about">Jambatan must be on in Android\'s print settings.</string>
     <string name="version">Jambatan %1$s</string>
+    <string name="update">Update</string>
+    <string name="update_there">Version %1$s is out</string>
+    <string name="update_none">This is the latest version</string>
+    <string name="update_look">Look for updates</string>
+    <string name="update_daily">Look on GitHub once a day</string>
 </resources>

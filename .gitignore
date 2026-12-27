@@ -12,3 +12,4 @@ apps/android/local.properties
 *.keystore
 *.jks
 .idea/
+/key.*

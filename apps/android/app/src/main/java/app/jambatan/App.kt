@@ -39,6 +39,7 @@ data class Snapshot(
     val hosts: List<Host> = emptyList(),
     val nearby: List<Nearby> = emptyList(),
     val jobs: List<Job> = emptyList(),
+    val update: Update = Update(null, 0, 0),
     val error: String? = null,
     val ready: Boolean = false,
 )
@@ -94,6 +95,7 @@ object Core {
         hosts = hosts(),
         nearby = list("client.nearby", Nearby::of),
         jobs = jobs(),
+        update = ask("update.state", read = Update::of),
         ready = true,
     )
 

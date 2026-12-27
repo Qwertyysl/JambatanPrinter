@@ -193,7 +193,7 @@ async fn jobs_wait_while_the_host_is_away_and_print_once_when_it_returns() {
     let r = Rig::paired().await;
     let file = r.pdf("a.pdf", 1, false);
     let host_id = r.host.id();
-    r.host.shutdown().await;
+    r.host.cut().await;
     // The host rebuilds its connection by itself, on another port.
     until(|| async { r.link().await != "online" }).await;
     let id = r.print(&file, json!({})).await.unwrap();
@@ -208,7 +208,7 @@ async fn jobs_wait_while_the_host_is_away_and_print_once_when_it_returns() {
 async fn a_host_that_is_still_starting_loses_no_job() {
     let r = Rig::paired().await;
     let file = r.pdf("a.pdf", 1, false);
-    r.host.shutdown().await;
+    r.host.cut().await;
     r.paper.trouble.store(1, Ordering::SeqCst);
     r.host.call("host.refresh", Value::Null).await.unwrap();
     until(|| async { r.host.call("host.printers", Value::Null).await.unwrap() == json!([]) }).await;
@@ -416,7 +416,7 @@ async fn an_unstable_connection_loses_and_repeats_nothing() {
     for i in 0..8 {
         ids.push(r.print(&file, json!({ "doc_name": format!("job {i}") })).await.unwrap());
         tokio::time::sleep(Duration::from_millis(37 * i)).await;
-        if i % 2 == 0 { &r.client } else { &r.host }.shutdown().await;
+        if i % 2 == 0 { &r.client } else { &r.host }.cut().await;
     }
     for id in &ids {
         r.state(id, JobState::Done).await;

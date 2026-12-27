@@ -7,6 +7,7 @@ mod client;
 pub mod config;
 mod host;
 mod net;
+pub mod update;
 mod wire;
 
 use anyhow::{Context, Result};
@@ -19,6 +20,7 @@ use jambatan_core::{Job, store};
 use jambatan_engine::Backend;
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::{Notify, watch};
 
@@ -59,8 +61,13 @@ pub(crate) struct Inner {
     pub multicast_error: Mutex<String>,
     /// See [`Node::set_borrowed`].
     pub borrowed: Mutex<Vec<String>>,
+    pub update: Mutex<update::State>,
+    /// Held while an update is being loaded.
+    pub updating: tokio::sync::Mutex<()>,
     /// Rebuild the connection to the network.
     pub net_restart: Notify,
+    /// The network is not to come back.
+    pub closing: AtomicBool,
     /// Goes up whenever something a person could see has changed.
     rev: watch::Sender<u64>,
 }
@@ -168,10 +175,16 @@ impl Node {
             net_error: Mutex::default(),
             multicast_error: Mutex::default(),
             borrowed: Mutex::default(),
+            update: Mutex::default(),
+            updating: tokio::sync::Mutex::default(),
             net_restart: Notify::new(),
+            closing: AtomicBool::new(false),
             rev: watch::Sender::new(1),
         });
         tokio::spawn(net::run(inner.clone()));
+        if update::SUPPORTED && !inner.force_offline {
+            tokio::spawn(update::watch(inner.clone()));
+        }
         if inner.backend.is_some() {
             host::start(&inner);
         }
@@ -205,6 +218,13 @@ impl Node {
     }
 
     pub async fn shutdown(&self) {
+        self.0.closing.store(true, Ordering::Relaxed);
+        self.cut().await;
+    }
+
+    /// Drops all connections at once, like a broken network. The device comes
+    /// back by itself.
+    pub async fn cut(&self) {
         let ep = self.0.net.borrow().clone();
         if let Some(ep) = ep {
             ep.close().await;

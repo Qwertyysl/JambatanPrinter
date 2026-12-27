@@ -52,6 +52,8 @@ pub struct Config {
     pub cost_mono: f64,
     pub cost_color: f64,
     pub currency: String,
+    /// Look for a new version once a day.
+    pub check_updates: bool,
     /// `ms` or `en`; empty follows the system.
     pub language: String,
     /// Kept so that a later version can migrate.
@@ -73,6 +75,7 @@ impl Default for Config {
             cost_mono: 0.0,
             cost_color: 0.0,
             currency: "RM".into(),
+            check_updates: true,
             language: String::new(),
             version: 1,
         }

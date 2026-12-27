@@ -141,29 +141,77 @@ fn look_after() {
 
 /// Windows keeps printer settings per person. The service prints with those
 /// of whoever uses this computer, so that the paper looks the same as when
-/// they print from here.
+/// they print from here. Drivers are asked only when something has changed,
+/// because they take memory.
 #[cfg(windows)]
 fn hand_over_settings() {
     use base64::Engine;
     let own = server::drivers(&user_dir(), false);
     let mut bad: Vec<String> = vec![];
+    let mut watch = Changes::new();
+    let mut last: Option<(Vec<String>, std::time::Instant)> = None;
     loop {
         let api = Api::find().filter(|a| a.service);
-        for p in api.iter().flat_map(|a| a.get::<Vec<Hosted>>("host.printers").unwrap_or_default()) {
-            if !p.shareable || bad.contains(&p.info.name) {
-                continue;
+        let printers: Vec<Hosted> = api.as_ref().and_then(|a| a.get("host.printers").ok()).unwrap_or_default();
+        let ids: Vec<String> = printers.iter().filter(|p| p.shareable).map(|p| p.info.id.clone()).collect();
+        // Also now and then without a reason: the service may have started anew.
+        let same = last.as_ref().is_some_and(|(l, at)| *l == ids && at.elapsed() < Duration::from_secs(600));
+        if (watch.happened() || !same) && !ids.is_empty() {
+            for p in printers.iter().filter(|p| p.shareable && !bad.contains(&p.info.name)).cloned().collect::<Vec<_>>() {
+                let given = own.user_defaults(&p.info.name).and_then(|d| {
+                    let (Some(d), Some(api)) = (d, &api) else { return Ok(json!(null)) };
+                    let data = base64::prelude::BASE64_STANDARD.encode(d);
+                    api.call("host.defaults_set", json!({ "printer_id": p.info.id, "data": data }))
+                });
+                if let Err(e) = given {
+                    tracing::warn!("settings of {} not handed over: {e:#}", p.info.name);
+                    bad.push(p.info.name);
+                }
             }
-            let given = own.user_defaults(&p.info.name).and_then(|d| {
-                let (Some(d), Some(api)) = (d, &api) else { return Ok(json!(null)) };
-                let data = base64::prelude::BASE64_STANDARD.encode(d);
-                api.call("host.defaults_set", json!({ "printer_id": p.info.id, "data": data }))
-            });
-            if let Err(e) = given {
-                tracing::warn!("settings of {} not handed over: {e:#}", p.info.name);
-                bad.push(p.info.name);
-            }
+            last = Some((ids, std::time::Instant::now()));
+            // Reading them can write there too.
+            watch.happened();
         }
         std::thread::sleep(Duration::from_secs(20));
+    }
+}
+
+/// Tells whether this person's printer settings have changed.
+#[cfg(windows)]
+struct Changes {
+    key: windows::Win32::System::Registry::HKEY,
+    event: windows::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+impl Changes {
+    fn new() -> Self {
+        use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, RegOpenKeyExW};
+        use windows::Win32::System::Threading::CreateEventW;
+        let mut key = HKEY::default();
+        // Without them only the look every ten minutes stays.
+        let event = unsafe {
+            let _ = RegOpenKeyExW(HKEY_CURRENT_USER, windows::core::w!("Printers"), None, KEY_NOTIFY, &mut key);
+            CreateEventW(None, false, false, None).unwrap_or_default()
+        };
+        let c = Self { key, event };
+        c.wait();
+        c
+    }
+
+    fn wait(&self) {
+        use windows::Win32::System::Registry::{REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, RegNotifyChangeKeyValue};
+        let what = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
+        let _ = unsafe { RegNotifyChangeKeyValue(self.key, true, what, Some(self.event), true) };
+    }
+
+    fn happened(&mut self) -> bool {
+        use windows::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+        let yes = unsafe { WaitForSingleObject(self.event, 0) } == WAIT_OBJECT_0;
+        if yes {
+            self.wait();
+        }
+        yes
     }
 }
 

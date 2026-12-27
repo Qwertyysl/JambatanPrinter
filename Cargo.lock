@@ -2780,12 +2780,16 @@ dependencies = [
  "jambatan-core",
  "jambatan-engine",
  "n0-future",
+ "reqwest",
+ "ring",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots",
 ]
 
 [[package]]

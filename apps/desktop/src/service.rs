@@ -90,27 +90,34 @@ pub fn install() -> Result<()> {
 
 /// Asks the user for administrator rights and does [`install`] with them.
 pub fn repair() -> Result<()> {
+    elevated(&std::env::current_exe()?, "install-service")
+        .with_context(|| format!("the service could not be repaired; its log is in {}", api::service_dir().display()))
+}
+
+/// Runs a program with administrator rights, which the user has to allow, and
+/// waits for it.
+pub fn elevated(program: &Path, args: &str) -> Result<()> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::core::{HSTRING, PCWSTR, w};
-    let exe = HSTRING::from(std::env::current_exe()?.as_path());
+    let (exe, args) = (HSTRING::from(program), HSTRING::from(args));
     let mut i = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
         lpVerb: w!("runas"),
         lpFile: PCWSTR(exe.as_ptr()),
-        lpParameters: w!("install-service"),
+        lpParameters: PCWSTR(args.as_ptr()),
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut i) }.context("not allowed")?;
     let mut code = 1;
     unsafe {
-        WaitForSingleObject(i.hProcess, 60_000);
+        WaitForSingleObject(i.hProcess, 180_000);
         let _ = GetExitCodeProcess(i.hProcess, &mut code);
         let _ = CloseHandle(i.hProcess);
     }
-    anyhow::ensure!(code == 0, "the service could not be repaired; its log is in {}", api::service_dir().display());
+    anyhow::ensure!(code == 0, "it ended with error {code}");
     Ok(())
 }
 
