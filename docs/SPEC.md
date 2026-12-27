@@ -286,7 +286,19 @@ Printing between two *different* networks needs some reachable meeting point. Ch
 
 LAN printing never depends on this setting.
 
-Public relays limit the speed of each connection; n0 does not publish the limit ([rate limiting](https://docs.iroh.computer/relays/rate-limiting)). Measured once from a GitHub runner with UDP blocked, so that nothing could go directly: a one-page document of under 1 kB came out after 0.1 s, 1 MB after 22 s, 5 MB after 144 s (`tests/net/run.sh public`). A direct connection does not have this limit.
+Public relays limit the speed of each connection; n0 does not publish the limit ([rate limiting](https://docs.iroh.computer/relays/rate-limiting)). Measured once from a GitHub runner with UDP blocked, so that nothing could go directly: a one-page document of under 1 kB came out after 0.1 s, 1 MB after 22 s, 5 MB after 144 s, and after 114 s another time (`tests/net/run.sh public`). A direct connection does not have this limit.
+
+**Lines that lose packets.** iroh's usual congestion control, CUBIC, takes every lost packet for a full line and slows down; weak Wi-Fi and mobile data lose packets although there is room. Version 0.1.3 therefore uses BBR3, which measures the line instead. The library marks its BBR3 as experimental, which is why `tests/net/run.sh` moves devices, changes the speed and loses packets in the middle of long documents. Seconds until the host had the document, on a simulated line (`tests/net/wire.py`), three runs each, slowest and fastest:
+
+| Line | Document | 0.1.2 | 0.1.3 |
+|---|---|---|---|
+| 100 Mbit/s, 5 ms one way, no loss | 18 MB | 1.7–1.8 | 1.8 |
+| 100 Mbit/s, 5 ms, 1% lost | 8 MB | 4.9–5.3 | 0.8–0.9 |
+| 20 Mbit/s, 20 ms, no loss | 4 MB | 2.0 | 2.0 |
+| 20 Mbit/s, 40 ms, 0.5% lost | 4 MB | 6.4–7.9 | 2.2 |
+| 10 Mbit/s, 60 ms, 1% lost | 4 MB | 23–34 | 4.2–4.5 |
+
+The sender decides, so it is the using device that needs the new version. BBR3 does not help on a public relay: through a relay limited to 60 kB/s both took the same time. The apps say when a connection goes through a relay.
 
 ### 7.4 Scenarios
 
@@ -335,7 +347,7 @@ Android: a `MulticastLock` is held while the app or print dialog is active. The 
 | 3 | Our service copies it to the **outbox** and `fsync`s, with a new job UUID and the settings | client |
 | 4 | OS queue is told the job is accepted | client |
 | 5 | Submit: header with UUID, size, BLAKE3 hash, settings. Host answers with the offset it already has | network |
-| 6 | Body is sent from that offset, so an interrupted transfer resumes | network |
+| 6 | Body is sent from that offset, so an interrupted transfer resumes. The host tells twice a second how much has arrived, for the percentage in the apps | network |
 | 7 | Host verifies hash, size, type, permission, quota; stores | host |
 | 8 | Policies applied (force B&W, hold for release) | host |
 | 9 | Driver settings built (§9.3), pages rendered and handed to the driver | host |

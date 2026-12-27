@@ -5,7 +5,7 @@ param($do, $where, $kind)
 $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Drawing @'
 using System; using System.Collections.Generic; using System.Drawing; using System.Drawing.Imaging; using System.Drawing.Printing; using System.IO; using System.Runtime.InteropServices; using System.Text;
-public static class Long {
+public static class LongDocument {
     // As large as the picture of a phone, with the noise that real ones have.
     public static byte[] Photo(int seed) {
         var r = new Random(seed); int w = 2400, h = 3200;
@@ -67,5 +67,5 @@ public static class Long {
 }
 '@
 $pages = @{ photos = 10; text = 60 }
-if ($do -eq 'make') { foreach ($k in $pages.Keys) { [Long]::Pdf("$where\$k.pdf", $pages[$k], $k -eq 'photos') } }
-else { [Long]::Print($where, "long $kind", $pages[$kind], $kind -eq 'photos') }
+if ($do -eq 'make') { foreach ($k in $pages.Keys) { [LongDocument]::Pdf("$where\$k.pdf", $pages[$k], $k -eq 'photos') } }
+else { [LongDocument]::Print($where, "long $kind", $pages[$kind], $kind -eq 'photos') }

@@ -91,7 +91,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests/windows/long.ps1 make 
 $fast = 'target\release\examples\print.exe'
 foreach ($p in @($pdf) + @($extra.Keys | Where-Object { $_ -match 'PCL6|Color' })) {
     foreach ($k in 'photos', 'text') {
-        $to = "$out\long-$k.out"; Remove-Item $to, $extra[$p] -ErrorAction SilentlyContinue
+        $to = "$out\long-$k.out"; Remove-Item $to -ErrorAction SilentlyContinue
         $t = Measure-Command { & $fast $p "$out\$k.pdf" '{}' $to | Out-Null }
         if ($LASTEXITCODE -ne 0) { $failed += "$k on $p" }
         "{0}: {1}, {2:N1} MB, {3:N1} s, {4:N1} MB came out" -f $p, $k, ((Get-Item "$out\$k.pdf").Length / 1MB), $t.TotalSeconds, ((Get-Item $to -ErrorAction SilentlyContinue).Length / 1MB)
