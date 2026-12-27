@@ -200,6 +200,14 @@ def main(pc):
 
     print("==== from Wi-Fi to mobile data", flush=True)
     shell("svc wifi disable")
+    # Some emulators come up without a mobile network; asking again helps.
+    time.sleep(5)
+    for _ in range(6):
+        if until(15, lambda: "none" not in shell("dumpsys connectivity | grep 'Active default network'", check=False)):
+            break
+        shell("svc data disable; sleep 2; svc data enable")
+    else:
+        raise RuntimeError("the emulator has no mobile data")
     share("two.pdf")
     tap("Print", 30)
     check("prints over mobile data", until(90, lambda: pc.done("two.pdf")))

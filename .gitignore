@@ -2,6 +2,7 @@ target/
 dist/*
 !dist/Jambatan-Setup.exe
 !dist/Jambatan.apk
+!dist/SHA256SUMS
 *.log
 .gradle/
 apps/android/**/build/
