@@ -186,19 +186,44 @@ Check 'shares nothing' (Wait-Until 20 { (Jambatan status) -match '"is_host": fal
 if ($q) {
     'Hello from a client' | Out-Printer -Name $q.os_name
     Check 'and prints on the other computer' (Wait-Until 60 { (Get-ChildItem "$out\office\paper").Count -ge 2 })
-    # Windows asks about each job while it is taken in; none may be lost by that.
-    $n = (Get-ChildItem "$out\office\paper").Count
-    1..10 | ForEach-Object { "Page $_" | Out-Printer -Name $q.os_name }
-    Check 'ten more in a row all arrive' (Wait-Until 90 { (Get-ChildItem "$out\office\paper").Count -eq $n + 10 })
-    "  $((Get-ChildItem "$out\office\paper").Count - $n) arrived"
-    if ((Get-ChildItem "$out\office\paper").Count -ne $n + 10) {
-        Get-PrintJob -PrinterName $q.os_name | Format-List Id, DocumentName, JobStatus, SubmittedTime
-        Api 'client.jobs' | Select-Object -First 14 doc_name, state, message, created_ms | Format-Table
+    # Windows asks about each job while it is taken in, and the service starts
+    # anew with each role. None may be lost by that.
+    '==== many prints in a row, after each change'
+    wevtutil sl Microsoft-Windows-PrintService/Operational /e:true
+    New-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Jambatan' -Name Environment -PropertyType MultiString -Value 'JAMBATAN_LOG=warn,jambatan=info,jambatan_node=debug,jambatan_agent=debug' -Force | Out-Null
+    Restart-Service Jambatan
+    function Paper { (Get-ChildItem "$out\office\paper").Count }
+    $lost = 0
+    for ($round = 1; $round -le 12 -and -not $lost; $round++) {
+        foreach ($role in 'server', 'client') {
+            Wait-Until 20 { try { Api 'settings.set' @{ role = $role }; $true } catch { $false } } | Out-Null
+            Wait-Until 20 { (Jambatan status) -match "`"is_host`": $(("$($role -eq 'server')").ToLower())" } | Out-Null
+        }
+        $n = Paper; $from = Get-Date
+        1..10 | ForEach-Object { "Round $round page $_" | Out-Printer -Name $q.os_name }
+        Wait-Until 45 { (Paper) -ge $n + 10 } | Out-Null
+        $came = (Paper) - $n
+        "  round $round`: $came of 10 after $([int]((Get-Date) - $from).TotalSeconds) s"
+        if ($came -ne 10) {
+            $lost = 10 - $came
+            '-- queue of Windows'
+            Get-PrintJob -PrinterName $q.os_name | Format-List Id, DocumentName, JobStatus, SubmittedTime
+            '-- jobs of this computer'
+            Api 'client.jobs' | Select-Object -First 14 | ForEach-Object { "$($_.id) $($_.state) $($_.message) $($_.created_ms)" }
+            '-- jobs of the other computer'
+            $office.StandardInput.WriteLine('host.jobs')
+            $office.StandardOutput.ReadLine().Substring(2) | ConvertFrom-Json | Select-Object -First 14 | ForEach-Object { "$($_.id) $($_.state) $($_.message) $($_.created_ms)" }
+            '-- events of Windows'
+            Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Operational'; StartTime = $from } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -split "`n")[0])" }
+            '-- log'
+            Get-Content "$env:ProgramData\Jambatan\jambatan.log" -Tail 400 | Where-Object { $_ -notmatch 'ipp request' } | ForEach-Object { $_.Substring(0, [Math]::Min(260, $_.Length)) }
+        }
     }
+    Check 'all of them arrive' (-not $lost)
 }
 
 '==== log of the service'
-Get-Content "$env:ProgramData\Jambatan\jambatan.log" -Tail 40
+Get-Content "$env:ProgramData\Jambatan\jambatan.log" | Where-Object { $_ -notmatch ' DEBUG ' } | Select-Object -Last 40
 '==== remove'
 # The uninstaller continues in a copy of itself; this keeps it in place.
 Start-Process "$env:ProgramFiles\Jambatan\uninstall.exe" -ArgumentList '/S', "_?=$env:ProgramFiles\Jambatan" -Wait
