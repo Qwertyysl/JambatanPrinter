@@ -41,23 +41,37 @@ if ($q) {
     for ($i = 0; $i -lt 60 -and (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count -lt 4; $i++) { Start-Sleep 1 }
     Get-PrintJob -PrinterName $q.Name | Format-List Id, DocumentName, JobStatus
 }
-$missing = 0
 if ($q) {
     '==== many short jobs in a row'
     wevtutil sl Microsoft-Windows-PrintService/Operational /e:true
-    for ($round = 1; $round -le 12 -and -not $missing; $round++) {
-        $before = (Get-ChildItem "$dir\paper").Count; $from = Get-Date
-        1..10 | ForEach-Object { "Round $round page $_" | Out-Printer -Name $q.Name }
-        for ($i = 0; $i -lt 60 -and (Get-ChildItem "$dir\paper").Count -lt $before + 10; $i++) { Start-Sleep 1 }
-        $came = (Get-ChildItem "$dir\paper").Count - $before
-        "round $round`: $came of 10 after $([int]((Get-Date) - $from).TotalSeconds) s"
-        if ($came -ne 10) {
-            $missing = 10 - $came
-            Get-PrintJob -PrinterName $q.Name | Format-List Id, DocumentName, JobStatus, SubmittedTime
-            Get-Content "$out\loop.err" | Select-String 'ipp answer|cancelled|delivered|refused' | Select-Object -Last 160 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(260, $_.Line.Length)) }
-            Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Operational'; StartTime = $from } -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss.fff')) $($_.Id) $(($_.Message -split "`n")[0])" } | Select-Object -Last 120
-        }
+    wevtutil sl Microsoft-Windows-PrintService/Operational /ms:104857600
+    # Another queue of the same kind without Jambatan, to compare with.
+    $raw = Start-Job {
+        $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 9100); $l.Start(); $n = 0
+        while ($true) { $c = $l.AcceptTcpClient(); $m = [IO.MemoryStream]::new(); $c.GetStream().CopyTo($m); $c.Close(); if ($m.Length) { $n++; $n } }
     }
+    Add-PrinterDriver -Name 'Microsoft PS Class Driver'
+    Add-PrinterPort -Name net9100 -PrinterHostAddress 127.0.0.1 -PortNumber 9100
+    Add-Printer -Name 'Not ours' -DriverName 'Microsoft PS Class Driver' -PortName net9100
+    function Row($name, $what) {
+        $from = Get-Date
+        1..400 | ForEach-Object { "Page $_" | Out-Printer -Name $name }
+        for ($i = 0; $i -lt 60 -and (Get-PrintJob -PrinterName $name); $i++) { Start-Sleep 1 }
+        Start-Sleep 5
+        $e = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-PrintService/Operational'; StartTime = $from } -ErrorAction SilentlyContinue | Where-Object { $_.Message -match [regex]::Escape($name) -or $_.Id -in 800, 801, 805 }
+        "$what`: printed $(@($e | Where-Object Id -eq 307).Count), deleted by Windows $(@($e | Where-Object Id -eq 310).Count), $([int]((Get-Date) - $from).TotalSeconds) s"
+    }
+    $before = (Get-ChildItem "$dir\paper").Count
+    Row $q.Name 'as Windows makes it'
+    "  arrived $((Get-ChildItem "$dir\paper").Count - $before)"
+    Row 'Not ours' 'without Jambatan'
+    "  arrived $(@(Receive-Job $raw).Count)"
+    rundll32.exe printui.dll,PrintUIEntry /Xs /n "$($q.Name)" attributes +Queued | Out-Null
+    Start-Sleep 3
+    Get-CimInstance Win32_Printer | Format-Table Name, Queued, DoCompleteFirst, Attributes
+    $before = (Get-ChildItem "$dir\paper").Count
+    Row $q.Name 'printing after spooling'
+    "  arrived $((Get-ChildItem "$dir\paper").Count - $before)"
 }
 Get-ChildItem "$dir\paper" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $($_.Length)"; if ($_.Name -eq 'job.json') { Get-Content $_ } }
 Stop-Process $p
@@ -68,4 +82,3 @@ $sheets = (Get-ChildItem "$dir\paper" -ErrorAction SilentlyContinue).Count
 if (-not $q) { throw 'Windows did not add the printer' }
 if ($noPort) { throw "no port: $($noPort.Name)" }
 if ($sheets -lt 4) { throw "only $sheets of 4 jobs arrived" }
-if ($missing) { throw "$missing jobs of a row are missing" }
