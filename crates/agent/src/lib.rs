@@ -126,6 +126,19 @@ impl Agent {
         let listener = bind(port).await?;
         for q in lock(&self.0.queues).clone() {
             self.0.listen_raw(&q);
+            // Printers added by 0.1.1 do not have it. The spooler may start
+            // after this program.
+            #[cfg(windows)]
+            if q.raw_port.is_none() {
+                tokio::spawn(async move {
+                    for _ in 0..6 {
+                        if os::spool_first(&q).await {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    }
+                });
+            }
         }
         tokio::select! {
             r = http::serve(self.clone(), listener) => r,

@@ -55,6 +55,22 @@ impl Buffer {
     }
 }
 
+/// Makes Windows start to print a job only once it has all of it. Needs an
+/// administrator or the system.
+pub fn print_after_spooling(printer: &str) -> Result<()> {
+    let p = Printer::open_as(printer, Some(PRINTER_ALL_ACCESS))?;
+    let mut need = 0;
+    let _ = unsafe { GetPrinterW(p.handle, 5, None, &mut need) };
+    let mut buf = Buffer::new(need);
+    unsafe { GetPrinterW(p.handle, 5, Some(buf.bytes()), &mut need) }?;
+    let mut info = unsafe { buf.items::<PRINTER_INFO_5W>(1) }[0];
+    if info.Attributes & PRINTER_ATTRIBUTE_QUEUED == 0 {
+        info.Attributes |= PRINTER_ATTRIBUTE_QUEUED;
+        unsafe { SetPrinterW(p.handle, 5, Some(std::ptr::from_ref(&info).cast()), 0) }.context("Windows did not take the setting")?;
+    }
+    Ok(())
+}
+
 pub(crate) struct Printer {
     handle: PRINTER_HANDLE,
     name: Vec<u16>,

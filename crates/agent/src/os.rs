@@ -32,6 +32,20 @@ async fn powershell(script: &str, env: &[(&str, &str)]) -> Result<String> {
     run("powershell.exe", &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script], env).await
 }
 
+/// Windows starts to send a job while the program still prints it. Now and
+/// then, in a quick row of jobs, it then deletes one without a word.
+#[cfg(windows)]
+pub async fn spool_first(q: &Queue) -> bool {
+    let name = q.os_name.clone();
+    match tokio::task::spawn_blocking(move || jambatan_engine::windows::print_after_spooling(&name)).await {
+        Ok(Ok(())) => true,
+        r => {
+            tracing::warn!("{}: Windows does not spool first: {r:?}", q.os_name);
+            false
+        }
+    }
+}
+
 #[cfg(windows)]
 pub async fn add(q: &Queue, driver: Option<&str>) -> Result<()> {
     if let (Some(d), Some(port)) = (driver, q.raw_port) {
@@ -53,9 +67,9 @@ pub async fn add(q: &Queue, driver: Option<&str>) -> Result<()> {
         if (-not (Get-Command Add-Printer).Parameters.ContainsKey('IppURL')) { \
             throw 'This Windows is too old to add the printer. Install the updates of Windows, or print files from the window of Jambatan.' }; \
         Add-Printer -Name $env:J_NAME -IppURL $env:J_URL";
-    powershell(SCRIPT, &[("J_NAME", &q.os_name), ("J_URL", &uri(q, "http"))])
-        .await
-        .map(drop)
+    powershell(SCRIPT, &[("J_NAME", &q.os_name), ("J_URL", &uri(q, "http"))]).await?;
+    spool_first(q).await;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -96,6 +110,7 @@ pub async fn refresh(q: &Queue) -> Result<()> {
         \"port $old replaced by $(Port), try $try, waited $i\"";
     let said = powershell(SCRIPT, &[("J_NAME", &q.os_name), ("J_URL", &uri(q, "http"))]).await?;
     tracing::info!("{}: {}", q.os_name, said.trim());
+    spool_first(q).await;
     Ok(())
 }
 
