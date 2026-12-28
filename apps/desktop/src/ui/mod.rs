@@ -283,8 +283,11 @@ impl eframe::App for App {
     #[cfg(windows)]
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let (small, focused) = ctx.input(|i| (i.viewport().minimized == Some(true), i.viewport().focused == Some(true)));
-        if small && !self.unfinished() && crate::background::has_icon() {
+        if small && !self.unfinished() && crate::background::has_icon() && place::leave() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            place::closes();
         }
         if focused && !self.focused
             && let Some(w) = place::take_wish()

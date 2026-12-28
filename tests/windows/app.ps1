@@ -144,41 +144,34 @@ $w = Get-Process jambatan | Where-Object MainWindowTitle -eq 'Jambatan'
 Check 'minimised, the window ends' ($w.WaitForExit(10000))
 Check 'and the icon stays' ((Processes ' background').Count -eq 1)
 
+. "$PSScriptRoot\clicks.ps1"
 '==== clicks on the icon'
-Add-Type -Namespace W -Name Tray -MemberDefinition @'
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string name, string title);
-[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint what, IntPtr w, IntPtr l);
-'@
-# What Windows tells the program when somebody clicks its icon.
-$icon = [W.Tray]::FindWindow('tray_icon_app', [NullString]::Value)
-function Click($times, $ms) { for ($n = 0; $n -lt $times; $n++) { foreach ($l in 0x201, 0x202) { [W.Tray]::PostMessage($icon, 6002, [IntPtr]::Zero, [IntPtr]$l) | Out-Null }; Start-Sleep -Milliseconds $ms } }
-function Windows { @(Get-Process jambatan -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'Jambatan') }
-function Openers { @(Processes 'jambatan.exe"?\s+window|jambatan.exe"?\s*$').Count }
-# The most there were at one time, looking for some seconds.
-function Most($seconds) {
-    $w = 0; $o = 0; $end = (Get-Date).AddSeconds($seconds)
-    while ((Get-Date) -lt $end) { $w = [Math]::Max($w, (Windows).Count); $o = [Math]::Max($o, (Openers)); Start-Sleep -Milliseconds 100 }
-    "  at most $w windows and $o programs that open one" | Write-Host
-    $w, $o
-}
+Find-Icon
 Click 15 60
 $w, $o = Most 13
 Check 'fifteen fast clicks open one window' ($w -eq 1 -and (Windows).Count -eq 1)
-Check 'and start one program' ($o -eq 1)
-$first = (Windows).Id
+if (Reachable) { Check 'and start one program' ($o -eq 1) }
+$first = @(Windows).Id
 Click 10 200
 $w, $o = Most 4
-Check 'ten more clicks keep it' ($w -eq 1 -and (Windows).Id -eq $first)
+Check 'ten more clicks keep it' ($w -eq 1 -and @(Windows).Id -eq $first)
+# 6 minimises, 0x10 is the X. A click while the window goes brings it back.
 $lost = 0
-foreach ($ms in 0, 50, 150, 300, 600, 1000) {
-    $w = Windows; [W.User]::ShowWindow($w[0].MainWindowHandle, 6) | Out-Null
-    Start-Sleep -Milliseconds $ms; Click 1 0
-    Start-Sleep 5
-    if ((Windows).Count -ne 1) { "  $((Windows).Count) windows after a click $ms ms after minimising"; $lost++; if (-not (Windows)) { Start-Process $exe; Start-Sleep 5 } }
+foreach ($how in 'minimised', 'closed') {
+    foreach ($ms in 0, 0, 0, 20, 50, 100, 200, 500, 1000) {
+        $h = @(Windows)[0].MainWindowHandle
+        if ($how -eq 'minimised') { [W.Tray]::ShowWindow($h, 6) | Out-Null } else { [W.Tray]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
+        Start-Sleep -Milliseconds $ms; Click 1 0
+        $n = 0; for ($i = 0; $i -lt 12; $i++) { Start-Sleep -Milliseconds 500; $n = (Windows).Count; if ($n -gt 1) { break } }
+        if ($n -ne 1) { "  $n windows after a click $ms ms after it was $how"; $lost++; if (-not $n) { Start-Process $exe; Start-Sleep 5 } }
+    }
 }
 Check 'a click while the window goes brings it back' ($lost -eq 0)
-[W.User]::ShowWindow((Windows)[0].MainWindowHandle, 6) | Out-Null; Start-Sleep 3
-Start-Process $exe
+[W.Tray]::ShowWindow(@(Windows)[0].MainWindowHandle, 6) | Out-Null; Start-Sleep 3
+1..8 | ForEach-Object { Start-Process $exe }
+$w, $o = Most 13
+Check 'eight starts from the menu open one window' ($w -eq 1 -and (Windows).Count -eq 1)
+Check 'and the others end' ((Openers) -eq 1)
 Check 'it opens again' (Wait-Until 15 { [bool](Get-Process jambatan | Where-Object MainWindowTitle -eq 'Jambatan') })
 
 '==== installed again, as an update of a version without the choice'

@@ -31,7 +31,7 @@ pub fn ensure() -> Result<Api> {
     anyhow::bail!("the background part of Jambatan does not start; its log is in {}", user_dir().display())
 }
 
-pub fn start_program(what: &str, page: Option<&str>) -> Result<()> {
+pub fn start_program(what: &str, page: Option<&str>) -> Result<std::process::Child> {
     let mut c = std::process::Command::new(std::env::current_exe()?);
     c.arg(what).args(page).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(unix)]
@@ -40,8 +40,7 @@ pub fn start_program(what: &str, page: Option<&str>) -> Result<()> {
         use std::os::unix::process::CommandExt;
         c.process_group(0);
     }
-    c.spawn().context("cannot start Jambatan's background part")?;
-    Ok(())
+    c.spawn().context("cannot start another part of Jambatan")
 }
 
 pub fn run() -> Result<()> {
