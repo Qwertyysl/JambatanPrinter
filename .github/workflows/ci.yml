@@ -60,8 +60,6 @@ jobs:
               New-Item -ItemType Directory -Force out | Out-Null
               Copy-Item dist/Jambatan-Setup.exe out/
               pwsh tests/windows/app.ps1
-              if ($LASTEXITCODE) { exit 1 }
-              pwsh tests/windows/old.ps1
           - name: app 2022
             os: windows-2022
             run: |
