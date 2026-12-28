@@ -334,6 +334,8 @@ The sender decides, so it is the using device that needs the new version. BBR3 d
 | SSDP, WS-Discovery, broadcast | Not used: no benefit over mDNS here |
 | DNS-SD unicast | Not used: needs DNS administration |
 
+When the addresses of a computer change, the search starts anew on the interfaces it has then, without touching connections. In the namespace tests (three runs each) finding a moved host again takes as long as in 0.1.4 on the same network (3.7 s), and 0.4 to 1.7 s longer when both sides or the unplugged host come back on another one (4.5 and 5.0 s).
+
 Firewall: the host uses UDP **47631** (falls back to a random port if taken) and UDP 5353 for multicast. The installer adds an inbound rule for our executable only, for every network profile, because Windows may call a new Wi-Fi "public".
 
 Android: a `MulticastLock` is held while the app or print dialog is active. The app targets API 36. Targeting API 37 makes `ACCESS_LOCAL_NETWORK` mandatory for any LAN traffic **[V: G1]**; that is a planned migration, not a surprise.
