@@ -4,7 +4,7 @@ members = ["apps/desktop", "apps/android/native", "crates/core", "crates/engine"
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -24,6 +24,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 iroh = { version = "1.7", default-features = false, features = ["tls-ring", "portmapper"] }
 noq-proto = { version = "1.7", default-features = false }
 iroh-mdns-address-lookup = "0.6.1"
+netwatch = "0.20.3"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -34,8 +35,9 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 webpki-roots = "1"
 
-# See vendor/netwatch/README.md.
+# See the README.md of each.
 [patch.crates-io]
+iroh-mdns-address-lookup = { path = "vendor/iroh-mdns-address-lookup" }
 netwatch = { path = "vendor/netwatch" }
 
 [profile.dev]

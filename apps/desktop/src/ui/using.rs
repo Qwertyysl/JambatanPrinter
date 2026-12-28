@@ -77,8 +77,8 @@ pub fn show(ui: &mut Ui, link: &Link, snap: &Snap, state: &mut State, choose: &m
     style::section(ui, t("Sambung dengan pautan", "Connect with a link"));
     style::row(ui, |ui| {
         ui.label(t(
-            "Untuk komputer di rangkaian lain: di komputer yang ada printer, buka Kongsi printer > Tunjuk kod QR > Salin pautan.",
-            "For a computer on another network: on the computer with the printer, open Share printers > Show QR code > Copy link.",
+            "Server tidak muncul di atas? Ia mungkin di rangkaian lain, contohnya LAN dan Wi-Fi yang berasingan. Di komputer Server itu, buka Kongsi printer > Tunjuk kod QR > Salin pautan, kemudian tampal di sini.",
+            "A Server is missing above? It may be on another network, for example when cable and Wi-Fi are separate. On that Server, open Share printers > Show QR code > Copy link, and paste it here.",
         ));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut state.address).hint_text("jambatan://pair/…").desired_width(ui.available_width() - 110.0));

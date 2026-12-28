@@ -62,6 +62,9 @@ function Ask($line) {
     $two.StandardInput.WriteLine($line)
     while ($true) { $l = $two.StandardOutput.ReadLine(); if ($null -eq $l) { throw 'the second device stopped' }; if ($l -match '^[=!] ') { return $l } }
 }
+Check 'second device finds the server by itself' (Wait-Until 15 { (Ask 'client.nearby') -match [Net.Dns]::GetHostName() })
+python tests\windows\networks.py
+Check 'the server announces itself on every network' ($LASTEXITCODE -eq 0)
 Ask "client.pair $(@{ target = $link } | ConvertTo-Json -Compress)"
 $h = $null
 Check 'second device is let in and sees the printer' (Wait-Until 30 { $script:h = ((Ask 'client.hosts').Substring(2) | ConvertFrom-Json); $h[0].printers.info.name -contains 'Kaunter PS' })

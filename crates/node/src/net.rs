@@ -3,14 +3,16 @@
 use crate::config::Internet;
 use crate::{Inner, client, host, lock};
 use anyhow::{Context, Result};
-use iroh::address_lookup::EndpointInfo;
+use iroh::address_lookup::{AddressLookup, EndpointData, EndpointInfo, Error as AddressLookupError, Item};
 use iroh::endpoint::{QuicTransportConfig, presets};
-use iroh::{Endpoint, RelayMap, RelayMode, RelayUrl};
+use iroh::{Endpoint, EndpointId, RelayMap, RelayMode, RelayUrl, Watcher};
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use jambatan_core::proto::ALPN;
-use n0_future::StreamExt;
+use n0_future::{StreamExt, boxed::BoxStream};
 use noq_proto::congestion::Bbr3Config;
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -57,20 +59,71 @@ async fn bind(n: &Inner, port: u16) -> Result<Endpoint> {
     tokio::time::timeout(BIND, builder.bind()).await.context("the network of this computer does not answer")?.map_err(Into::into)
 }
 
+/// The part of the multicast inside the endpoint: it announces a host and
+/// finds one by its key. It can be replaced while the endpoint is running.
+#[derive(Clone, Debug, Default)]
+struct Inside(Arc<Mutex<(Option<MdnsAddressLookup>, Option<EndpointData>)>>);
+
+impl Inside {
+    fn replace(&self, new: MdnsAddressLookup) {
+        let mut now = lock(&self.0);
+        if let Some(data) = &now.1 {
+            new.publish(data);
+        }
+        now.0 = Some(new);
+    }
+}
+
+impl AddressLookup for Inside {
+    fn publish(&self, data: &EndpointData) {
+        let mut now = lock(&self.0);
+        if let Some(m) = &now.0 {
+            m.publish(data);
+        }
+        now.1 = Some(data.clone());
+    }
+
+    fn resolve(&self, id: EndpointId) -> Option<BoxStream<Result<Item, AddressLookupError>>> {
+        lock(&self.0).0.as_ref()?.resolve(id)
+    }
+}
+
+/// One address of this computer on each network it is on. A cable and Wi-Fi
+/// can be two networks, with a printer on each.
+async fn own_addresses() -> Vec<Ipv4Addr> {
+    let state = netwatch::interfaces::State::new().await;
+    let mut all: Vec<Ipv4Addr> = state
+        .interfaces
+        .values()
+        .filter(|i| i.is_up())
+        .flat_map(|i| i.addrs())
+        .filter_map(|a| match a.addr() {
+            IpAddr::V4(a) => Some(a),
+            IpAddr::V6(_) => None,
+        })
+        // A new address is not ready at once.
+        .filter(|a| !a.is_loopback() && std::net::UdpSocket::bind((*a, 0)).is_ok())
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
 /// Finds computers nearby. Two parts, because the one inside the endpoint
 /// does not report a host while the endpoint itself is looking for it.
-fn multicast(n: &Inner, ep: &Endpoint) -> Result<MdnsAddressLookup> {
+fn multicast(n: &Inner, ep: &Endpoint, inside: &Inside, on: &[Ipv4Addr]) -> Result<MdnsAddressLookup> {
     let mdns = |advertise| {
         MdnsAddressLookup::builder()
             .advertise(advertise)
             .service_name(SERVICE)
             .discovery_cadence(Duration::from_secs(2))
+            .interfaces(on.to_vec())
             .build(ep.id())
             .map_err(|e| anyhow::anyhow!("multicast is not available: {e}"))
     };
     // Only computers that share printers announce themselves.
-    let (inside, watcher) = (mdns(n.is_host())?, mdns(false)?);
-    ep.address_lookup()?.add(inside);
+    let (new, watcher) = (mdns(n.is_host())?, mdns(false)?);
+    inside.replace(new);
     Ok(watcher)
 }
 
@@ -109,7 +162,14 @@ pub async fn run(n: Arc<Inner>) {
         n.net.send_replace(Some(ep.clone()));
         n.touch();
         let mut tasks = tokio::task::JoinSet::new();
-        tasks.spawn(watch_neighbours(n.clone(), ep.clone()));
+        tasks.spawn({
+            let (n, ep) = (n.clone(), ep.clone());
+            async move {
+                if let Err(e) = watch_neighbours(n, ep).await {
+                    tracing::warn!("looking for computers nearby ended: {e:#}");
+                }
+            }
+        });
         if n.is_host() {
             tasks.spawn(host::accept(n.clone(), ep.clone()));
         }
@@ -131,32 +191,76 @@ pub async fn run(n: Arc<Inner>) {
     }
 }
 
-async fn watch_neighbours(n: Arc<Inner>, ep: Endpoint) {
-    // Another program may hold the multicast port. Links and the internet
-    // work without it.
-    let mdns = loop {
-        let result = multicast(&n, &ep);
-        let error = result.as_ref().err().map(|e| format!("{e:#}")).unwrap_or_default();
-        if std::mem::replace(&mut *lock(&n.multicast_error), error.clone()) != error {
-            if !error.is_empty() {
-                tracing::warn!("computers nearby are not found by themselves: {error}");
+/// How long a host that was there before may take to answer again.
+const SILENT: Duration = Duration::from_secs(15);
+
+async fn watch_neighbours(n: Arc<Inner>, ep: Endpoint) -> Result<()> {
+    let inside = Inside::default();
+    ep.address_lookup()?.add(inside.clone());
+    let mut moves = ep.watch_addr();
+    let mut on: Option<Vec<Ipv4Addr>> = None;
+    let mut watcher = None;
+    let mut events = None;
+    // Hosts that the watcher before this one knew, until this one finds them.
+    let mut silent: HashSet<String> = HashSet::new();
+    let mut silent_until = Instant::now();
+    // An address that has just come may not be ready yet: a second look.
+    let mut second = true;
+    loop {
+        let own = own_addresses().await;
+        let mut wait = Duration::from_secs(if std::mem::take(&mut second) { 4 } else { 3600 });
+        if on.as_ref() != Some(&own) {
+            let result = multicast(&n, &ep, &inside, &own);
+            // Another program may hold the multicast port. Links and the
+            // internet work without it.
+            let error = result.as_ref().err().map(|e| format!("{e:#}")).unwrap_or_default();
+            if std::mem::replace(&mut *lock(&n.multicast_error), error.clone()) != error {
+                if !error.is_empty() {
+                    tracing::warn!("computers nearby are not found by themselves: {error}");
+                }
+                n.touch();
             }
-            n.touch();
+            match result {
+                Ok(m) => {
+                    tracing::info!("looking for computers nearby from {own:?}");
+                    events = Some(m.subscribe().await);
+                    watcher = Some(m);
+                    on = Some(own);
+                    silent = client::near(&n);
+                    silent_until = Instant::now() + SILENT;
+                }
+                Err(_) => {
+                    on = None;
+                    wait = Duration::from_secs(30);
+                }
+            }
         }
-        match result {
-            Ok(m) => break m,
-            Err(_) => tokio::time::sleep(Duration::from_secs(30)).await,
-        }
-    };
-    let mut events = mdns.subscribe().await;
-    while let Some(e) = events.next().await {
-        match e {
-            DiscoveryEvent::Discovered { endpoint_info, .. } => client::seen(&n, &endpoint_info as &EndpointInfo),
-            DiscoveryEvent::Expired { endpoint_id } => client::gone(&n, &endpoint_id.to_string()),
-            _ => {}
+        let mut look = Instant::now() + wait;
+        loop {
+            tokio::select! {
+                e = async { events.as_mut()?.next().await }, if watcher.is_some() => match e {
+                    Some(DiscoveryEvent::Discovered { endpoint_info, .. }) => {
+                        silent.remove(&endpoint_info.endpoint_id.to_string());
+                        client::seen(&n, &endpoint_info as &EndpointInfo);
+                    }
+                    Some(DiscoveryEvent::Expired { endpoint_id }) => client::gone(&n, &endpoint_id.to_string()),
+                    Some(_) => {}
+                    // The network loop restarts everything if this returns.
+                    None => return Ok(()),
+                },
+                r = moves.updated() => {
+                    r?;
+                    // Several addresses often change together.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    (look, second) = (Instant::now(), true);
+                }
+                _ = tokio::time::sleep_until(silent_until.into()), if !silent.is_empty() => {
+                    silent.drain().for_each(|id| client::gone(&n, &id));
+                }
+                _ = tokio::time::sleep_until(look.into()) => break,
+            }
         }
     }
-    // The network loop restarts everything if this returns.
 }
 
 /// A computer that wakes up may be somewhere else. Wall-clock time that runs

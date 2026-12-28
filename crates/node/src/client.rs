@@ -11,7 +11,7 @@ use jambatan_core::pairing::PairingLink;
 use jambatan_core::proto::*;
 use jambatan_core::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -189,6 +189,11 @@ pub fn seen(n: &Arc<Inner>, info: &EndpointInfo) {
         }
     }
     n.touch();
+}
+
+/// The hosts on this network now.
+pub fn near(n: &Inner) -> HashSet<String> {
+    lock(&n.client.near).keys().cloned().collect()
 }
 
 pub fn gone(n: &Arc<Inner>, id: &str) {

@@ -27,8 +27,9 @@ Kedua-dua fail ialah versi 0.1.4: dibina daripada commit `152d003`; `dist/SHA256
 ### Komputer lain
 
 1. Pasang `Jambatan-Setup.exe`, buka Jambatan dan pilih kotak **Client**. Komputer Client tidak berkongsi apa-apa.
-2. Di Wi-Fi yang sama, komputer Server muncul sendiri: tekan **Sambung**, kemudian benarkan di komputer Server. Dari rangkaian lain, tampal pautan yang ditunjukkan bersama kod QR.
+2. Di Wi-Fi yang sama, komputer Server muncul sendiri: tekan **Sambung**, kemudian benarkan di komputer Server. Kalau komputer Server di rangkaian lain (contohnya LAN dan Wi-Fi yang berasingan), ia tidak muncul sendiri: tampal pautan yang ditunjukkan bersama kod QR. Sekali sahaja untuk setiap Server.
 3. Printer Server ditambah sendiri dan muncul dalam semua program. Tiada pemacu dimuat turun; Windows menggunakan pemacu IPP yang sudah ada di dalamnya.
+4. Satu Client boleh disambungkan kepada beberapa Server serentak. Ulang langkah 2 untuk setiap satu.
 
 Pilihan Server atau Client boleh ditukar dalam **Tetapan**.
 

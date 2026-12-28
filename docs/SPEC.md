@@ -307,8 +307,8 @@ The sender decides, so it is the using device that needs the new version. BBR3 d
 | | Result |
 |---|---|
 | A. Same Wi-Fi | Multicast, direct |
-| B. Same LAN, cable + Wi-Fi | Same; all interfaces are used |
-| C. Different subnets | Multicast does not cross routers. Uses last-known address, manual address, or hole punch/relay |
+| B. A device on cable and Wi-Fi at once, whether that is one network or two | Multicast on every interface since 0.1.5, also on one that comes later. Up to 0.1.4 only the interface of the default route was used, and a server on the other network did not appear |
+| C. Different subnets | Multicast does not cross routers, so the server does not appear by itself. A pairing link connects once and for all; then last-known address, or hole punch/relay |
 | D. Different internet connections | Hole punch, else relay. Impossible with relays Off |
 | E. Host restarts / disconnects / new IP | Same key; found again automatically. Jobs wait in the outbox |
 | F. Same printer name on two hosts | Printers are identified by (host key, printer ID); shown as "Name @ Host" |
@@ -440,7 +440,7 @@ Versions checked on crates.io on 27 December 2026 **[V]**.
 |---|---|---|---|
 | `tokio` | 1.55.0 | 2026-12-20 | async runtime |
 | `iroh` | 1.7.0 | 2026-12-10 | transport |
-| `iroh-mdns-address-lookup` | 0.6.1 | 2026-10-20 | LAN discovery |
+| `iroh-mdns-address-lookup` | 0.6.1 | 2026-10-20 | LAN discovery. In `vendor/` with one addition: the network interfaces to use |
 | `windows` | 0.101.0 | 2026-11-30 | Win32 |
 | `windows-service` | 0.8.1 | 2026-05-08 | service control |
 | `ipp` | 8.0.0 | 2026-10-25 | IPP encoding |
@@ -593,7 +593,7 @@ Load tests: 1, 5, 10 clients; several printers; 100 MB PDF; cut connection mid-t
 |---|---|---|
 | Unit | settings merge, IPP mapping, PWG decoder, pairing, store | every platform |
 | Integration | host + client in one process, virtual printer | CI Linux + Windows |
-| Network | namespaces: IP change, subnet change, link loss, mid-transfer cut, host restart | Linux |
+| Network | namespaces: IP change, subnet change, link loss, mid-transfer cut, host restart; two servers and one client on a cable and Wi-Fi | Linux |
 | Windows real spooler | list, capabilities, custom size, colour, print through "Microsoft Print to PDF"; IPP class driver queue (P4) | Windows CI runner |
 | CUPS | driverless queue to our agent; host printing through CUPS-PDF | Linux |
 | Android | unit tests; instrumented test on an emulator | CI (needs KVM) |

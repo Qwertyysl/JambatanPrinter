@@ -2569,8 +2569,6 @@ dependencies = [
 [[package]]
 name = "iroh-mdns-address-lookup"
 version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7e00b132891c9cfad726fb437b62315e722949d409717b6c7dcb535e9f24112"
 dependencies = [
  "data-encoding",
  "derive_more",
@@ -2674,7 +2672,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jambatan"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2702,7 +2700,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-agent"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2725,7 +2723,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-android"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "iroh",
@@ -2740,7 +2738,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "data-encoding",
@@ -2752,7 +2750,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-engine"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "blake3",
@@ -2770,7 +2768,7 @@ dependencies = [
 
 [[package]]
 name = "jambatan-node"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2780,6 +2778,7 @@ dependencies = [
  "jambatan-core",
  "jambatan-engine",
  "n0-future",
+ "netwatch",
  "noq-proto",
  "reqwest",
  "ring",
