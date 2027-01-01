@@ -122,7 +122,7 @@ Semua pilihan datang daripada pemacu printer di komputer yang berkongsi. Kalau t
 
 ## Bina sendiri
 
-Folder [`dist`](dist) menyimpan kedua-dua fail yang siap dibina. Kedua-dua fail ialah versi 0.1.5: dibina daripada commit `5fdab9d`; `dist/SHA256SUMS` ada checksumnya.
+Folder [`dist`](dist) menyimpan kedua-dua fail yang siap dibina. Kedua-dua fail ialah versi 0.1.6: dibina daripada commit `edea053`; `dist/SHA256SUMS` ada checksumnya.
 
 ```bash
 cargo test --workspace
