@@ -37,9 +37,9 @@ Check 'service runs' (Wait-Until 20 { (Get-Service Jambatan -ErrorAction Silentl
 $rule = Get-NetFirewallRule -DisplayName Jambatan -ErrorAction SilentlyContinue
 Check 'firewall rule for every kind of network' ($rule -and "$($rule.Profile)" -in 'Any', 'Domain, Private, Public')
 $entry = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Jambatan'
-$exe = (Get-Item "$($entry.InstallLocation)\jambatan.exe").VersionInfo
-"  version $($entry.DisplayVersion), publisher '$($entry.Publisher)', company '$($exe.CompanyName)'"
-Check 'names its maintainer' ($entry.Publisher -and $entry.Publisher -eq $exe.CompanyName)
+$about = (Get-Item "$($entry.InstallLocation)\jambatan.exe").VersionInfo
+"  version $($entry.DisplayVersion), publisher '$($entry.Publisher)', company '$($about.CompanyName)'"
+Check 'names its maintainer' ($entry.Publisher -and $entry.Publisher -eq $about.CompanyName)
 Check 'service starts with the computer' ((sc.exe qc Jambatan) -match 'AUTO_START')
 Check 'icon starts with the user' ((Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').Jambatan -match 'background')
 Check 'shares nothing before anyone chose' (Wait-Until 20 { (Jambatan status) -match '"is_host": false' })
