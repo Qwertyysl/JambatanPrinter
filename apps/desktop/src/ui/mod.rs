@@ -87,6 +87,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Link {
+    fn new(ctx: &egui::Context) -> Self {
+        Self { snap: Arc::default(), notes: Arc::default(), busy: Arc::default(), loaded: Arc::default(), ctx: ctx.clone() }
+    }
+
     pub fn note(&self, good: bool, text: impl Into<String>) {
         lock(&self.notes).push((Instant::now(), good, text.into()));
         self.ctx.request_repaint();
@@ -237,7 +241,7 @@ pub fn run(what: &str) -> Result<()> {
         options,
         Box::new(move |cc| {
             style::set_up(&cc.egui_ctx);
-            let link = Link { snap: Arc::default(), notes: Arc::default(), busy: Arc::default(), loaded: Arc::default(), ctx: cc.egui_ctx.clone() };
+            let link = Link::new(&cc.egui_ctx);
             // The icon next to the clock belongs to every session; a second one
             // ends by itself.
             #[cfg(windows)]

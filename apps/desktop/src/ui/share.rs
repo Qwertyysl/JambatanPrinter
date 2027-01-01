@@ -165,11 +165,9 @@ fn printer(ui: &mut Ui, link: &Link, p: &Hosted, state: &mut State) {
 }
 
 fn invitation(ui: &mut Ui, link: &Link, snap: &Snap, state: &State) {
-    let mut open = super::lock(&state.invite);
-    if open.as_ref().is_some_and(|i| i.1 < Instant::now()) {
-        *open = None;
-    }
-    let Some((text, until)) = &*open else {
+    // A copy: the button below closes the invitation while this still shows it.
+    let open = super::lock(&state.invite).clone().filter(|i| i.1 > Instant::now());
+    let Some((text, until)) = &open else {
         ui.label(t(
             "Kod QR untuk telefon, pautan untuk komputer lain.",
             "A QR code for a phone, a link for another computer.",
@@ -207,7 +205,7 @@ fn invitation(ui: &mut Ui, link: &Link, snap: &Snap, state: &State) {
                 }
                 if ui.button(t("Tutup", "Close")).clicked() {
                     link.call("host.pair_end", Value::Null);
-                    super::lock(&state.invite).take();
+                    *super::lock(&state.invite) = None;
                 }
             });
             let left = until.saturating_duration_since(Instant::now()).as_secs().div_ceil(60);
@@ -311,4 +309,48 @@ fn limit(ui: &mut Ui, v: &mut Option<u32>, name: &str, first: u32) {
             ui.add(egui::DragValue::new(n).range(0..=1_000_000).update_while_editing(false));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_puts_the_qr_code_away_and_the_window_goes_on() {
+        let ctx = egui::Context::default();
+        let link = Link::new(&ctx);
+        // As if it was being asked already: there is no program here to ask.
+        super::super::lock(&link.busy).push("host.pair_endnull".into());
+        let state = State::default();
+        *super::super::lock(&state.invite) = Some(("jambatan://pair/x".into(), Instant::now() + Duration::from_secs(600)));
+        let invite = state.invite.clone();
+        let (done, finished) = std::sync::mpsc::channel();
+        // In a thread of its own, because this once waited for itself forever.
+        std::thread::spawn(move || {
+            let mut close = None;
+            for frame in 0..4 {
+                let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960.0, 660.0))), ..Default::default() };
+                if let Some(pos) = close {
+                    input.events.push(egui::Event::PointerMoved(pos));
+                    if frame > 1 {
+                        input.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: frame == 2, modifiers: Default::default() });
+                    }
+                }
+                let mut out = ctx.run_ui(input, |ui| invitation(ui, &link, &Snap::default(), &state));
+                out.textures_delta.clear();
+                close = close.or_else(|| out.shapes.iter().find_map(|s| where_it_says(&s.shape, &["Tutup", "Close"])));
+            }
+            done.send(close.is_some()).unwrap();
+        });
+        assert_eq!(finished.recv_timeout(Duration::from_secs(20)), Ok(true), "the window hangs or has no button");
+        assert!(super::super::lock(&invite).is_none());
+    }
+
+    fn where_it_says(s: &egui::Shape, words: &[&str]) -> Option<egui::Pos2> {
+        match s {
+            egui::Shape::Text(t) if words.contains(&t.galley.text()) => Some(t.visual_bounding_rect().center()),
+            egui::Shape::Vec(v) => v.iter().find_map(|s| where_it_says(s, words)),
+            _ => None,
+        }
+    }
 }

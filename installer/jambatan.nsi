@@ -19,6 +19,7 @@ VIAddVersionKey ProductName "Jambatan"
 VIAddVersionKey FileDescription "Jambatan"
 VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey LegalCopyright ""
+VIAddVersionKey CompanyName "Muhammad Nazmi bin Badrul Hisham"
 
 !define MUI_ICON "..\apps\desktop\assets\icon.ico"
 !define MUI_UNICON "..\apps\desktop\assets\icon.ico"
@@ -89,6 +90,7 @@ Section "$(MAIN)" S_MAIN
   WriteRegStr HKLM "Software\Classes\jambatan\shell\open\command" "" '"$INSTDIR\jambatan.exe" open "%1"'
   WriteRegStr HKLM "${KEY}" "DisplayName" "Jambatan"
   WriteRegStr HKLM "${KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${KEY}" "Publisher" "Muhammad Nazmi bin Badrul Hisham"
   WriteRegStr HKLM "${KEY}" "DisplayIcon" "$INSTDIR\jambatan.exe"
   WriteRegStr HKLM "${KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'

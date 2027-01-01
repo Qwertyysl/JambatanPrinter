@@ -91,7 +91,7 @@ $clock = [Diagnostics.Stopwatch]::StartNew()
 Api 'queue.connect' @{ target = $link } | Out-Null
 Check 'printers of the other computer are added by themselves' (Wait-Until 90 { @(Api 'queue.list').Count -ge 2 })
 "  after $([int]$clock.Elapsed.TotalSeconds) s; refused: $(Api 'queue.refused' | ConvertTo-Json -Compress)"
-$q = Api 'queue.list' | Where-Object os_name -like '*Colour*'
+$q = Api 'queue.list' | Where-Object os_name -like 'Printer Kaunter*'
 Get-Printer | Format-Table Name, DriverName, PortName, Shared
 if (Get-Printer -Name $q.os_name -ErrorAction SilentlyContinue) {
     'Hello from an ordinary program' | Out-Printer -Name $q.os_name

@@ -4,7 +4,8 @@ members = ["apps/desktop", "apps/android/native", "crates/core", "crates/engine"
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
+authors = ["Muhammad Nazmi bin Badrul Hisham (https://github.com/Qwertyysl)"]
 edition = "2024"
 rust-version = "1.95"
 publish = false

@@ -16,8 +16,8 @@ for ($i = 0; $i -lt 600 -and -not (Select-String -Path "$out\loop.out" -Pattern 
 '==== what the agent said'; Get-Content "$out\loop.out"
 '==== printers'; Get-Printer | Format-List Name, DriverName, PortName, Type, PrinterStatus
 Get-PrinterPort | Format-Table Name, Description, PortMonitor
-$noPort = Get-Printer | Where-Object { $_.Name -like '*Kaunter*' -and -not (Get-PrinterPort -Name $_.PortName -ErrorAction SilentlyContinue) }
-$ours = Get-Printer | Where-Object { $_.Name -like 'Virtual*' -or $_.Name -like '*Kaunter*' }
+$noPort = Get-Printer | Where-Object { $_.Name -like '*(Kaunter)' -and -not (Get-PrinterPort -Name $_.PortName -ErrorAction SilentlyContinue) }
+$ours = Get-Printer | Where-Object { $_.Name -like '*(Kaunter)' }
 New-Item -ItemType Directory -Force "$out\t" | Out-Null
 $pdf = "$out\t\a4.pdf"
 $c = '1 0 0 rg 72 698 72 72 re f'
@@ -31,7 +31,7 @@ foreach ($q in $ours) {
     foreach ($f in $k.features) { "$($f.name) [$($f.id)] = $($f.default): $(($f.options | ForEach-Object name) -join ' | ')" }
     "$($k.media.Count) papers: $(($k.media | ForEach-Object name) -join ' | '); custom $($k.custom_media | ConvertTo-Json -Compress)"
 }
-$q = $ours | Where-Object Name -like '*Colour*' | Select-Object -First 1
+$q = $ours | Where-Object Name -like 'Printer Kaunter*' | Select-Object -First 1
 if ($q) {
     '==== untouched, then changed, then from an ordinary program'
     & $tool $q.Name $pdf '{}'
