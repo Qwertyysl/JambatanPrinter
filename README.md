@@ -17,7 +17,7 @@ Kedua-duanya belum ditandatangani oleh pihak yang dikenali Microsoft atau Google
 
 **Tutorial:** [1. Komputer yang ada printer](#1-komputer-yang-ada-printer) · [2. Telefon Android](#2-telefon-android) · [3. Komputer lain](#3-komputer-lain)
 
-Gambar di bawah diambil daripada app sebenar di komputer dan emulator ujian, dengan nama komputer dan printer contoh.
+Gambar di bawah ialah skrin app yang sebenar, dengan nama komputer dan printer contoh. Skrin komputer diambil pada binaan Linux, jadi di Windows fonnya berbeza sedikit dan jenis peranti tertulis *Windows*. Bingkai tetingkap, bingkai telefon dan tanda jingga ditambah kemudian.
 
 ## 1. Komputer yang ada printer
 
