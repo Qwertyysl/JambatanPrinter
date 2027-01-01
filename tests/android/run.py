@@ -193,6 +193,9 @@ def for_readme(pc):
     time.sleep(4)
     picture("readme-6-dari-app")
     shell("am broadcast -a com.android.systemui.demo -e command exit", check=False)
+    # As it was, for whoever comes next.
+    shell("input keyevent BACK; input keyevent HOME")
+    shell("cmd locale set-app-locales com.android.printspooler --user 0 --locales en-US; pm clear com.android.printspooler", check=False)
 
 
 def main(pc):
