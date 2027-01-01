@@ -5,11 +5,17 @@ $out = Join-Path (Get-Location) 'out'
 New-Item -ItemType Directory -Force "$out\two" | Out-Null
 $exe = "$env:ProgramFiles\Jambatan\jambatan.exe"
 $failed = @()
+$asked = 0
 function Check($name, $ok) { "$(if ($ok) { 'ok    ' } else { 'FAILED' }) $name"; if (-not $ok) { $script:failed += $name } }
 function Jambatan {
-    Start-Process $exe -ArgumentList $args -Wait -NoNewWindow -RedirectStandardOutput "$out\cli.txt" -RedirectStandardError "$out\cli-err.txt"
-    Get-Content "$out\cli-err.txt" | ForEach-Object { Write-Host "  $_" }
-    Get-Content "$out\cli.txt" -Raw
+    # Not -Wait: that also waits for the icon next to the clock, which a command
+    # starts when it comes while the service is changing its role, and which stays.
+    # The icon may keep these files open, so every command gets its own.
+    $text = "$out\cli-$(++$script:asked).txt"; $errors = "$out\cli-$script:asked-err.txt"
+    $p = Start-Process $exe -ArgumentList $args -PassThru -NoNewWindow -RedirectStandardOutput $text -RedirectStandardError $errors
+    if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host "  no answer to: $args" }
+    Get-Content $errors | ForEach-Object { Write-Host "  $_" }
+    Get-Content $text -Raw
 }
 function Api($method, $p) {
     $token = Get-Content "$env:ProgramData\Jambatan\local-token" -Raw
