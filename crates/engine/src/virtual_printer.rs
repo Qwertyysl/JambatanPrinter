@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-pub const COLOR_PRINTER: &str = "Virtual Colour Printer";
-pub const RECEIPT_PRINTER: &str = "Virtual Receipt Printer";
+pub const COLOR_PRINTER: &str = "Printer Kaunter";
+pub const RECEIPT_PRINTER: &str = "Printer Resit";
 
 /// Printers with a broken driver, for a folder with a file `faults` in it.
 /// Only for [`crate::isolated`]: each does to its process what it is named

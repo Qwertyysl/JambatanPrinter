@@ -148,9 +148,51 @@ def update():
         tap("Update")
         check("the new version is installed", until(60, lambda: when() != before))
         tap("Open", 20)
-        check("and knows its computer", wait("Virtual Colour Printer", 60) is not None)
+        check("and knows its computer", wait("Printer Kaunter", 60) is not None)
     finally:
         server.kill()
+
+
+def for_readme(pc):
+    """The pictures in the README: the app in Malay, from the first start."""
+    for what in "app.jambatan", "com.android.printspooler":
+        shell(f"pm clear {what}", check=False)
+    shell("pm grant app.jambatan android.permission.POST_NOTIFICATIONS", check=False)
+    for what in "app.jambatan", "com.android.printspooler":
+        shell(f"cmd locale set-app-locales {what} --user 0 --locales ms", check=False)
+    # A status bar without the marks of the emulator.
+    shell("settings put global sysui_demo_allowed 1")
+    for what in ("enter", "clock -e hhmm 0930", "battery -e level 100 -e plugged false", "notifications -e visible false",
+                 "network -e wifi show -e level 4 -e fully true", "network -e mobile hide"):
+        shell(f"am broadcast -a com.android.systemui.demo -e command {what}", check=False)
+    shell("am start -W -n app.jambatan/.MainActivity")
+    check("starts in Malay", wait("Imbas kod QR", 60) is not None)
+    picture("readme-1-mula")
+    link = pc.ask("host.pair_begin")["link"]
+    shell(f"am start -W -a android.intent.action.VIEW -d '{link}'")
+    wait("Sambung ke komputer ini?")
+    picture("readme-2-sambung")
+    tap("Sambung")
+    check("shows the printers in Malay", wait("Printer Kaunter", 60) is not None and wait("Sedia", 20) is not None)
+    time.sleep(2)
+    picture("readme-3-printer")
+    share("Invois.pdf")
+    wait("Invois.pdf")
+    time.sleep(2)
+    picture("readme-4-cetak")
+    tap("Cetak")
+    until(60, lambda: pc.done("Invois.pdf"))
+    shell("am start -W -n app.jambatan/.MainActivity --ei page 1")
+    time.sleep(3)
+    picture("readme-5-kerja")
+    shell("am start -f 0x10008000 -n test.printing/.Main --ez letter true")
+    tap("id/destination_spinner", 60)
+    if wait("Printer Kaunter", 10) is None:
+        tap("Semua pencetak…")
+    tap("Printer Kaunter", 30)
+    time.sleep(4)
+    picture("readme-6-dari-app")
+    shell("am broadcast -a com.android.systemui.demo -e command exit", check=False)
 
 
 def main(pc):
@@ -178,7 +220,7 @@ def main(pc):
     n = wait("Allow", 8)  # notifications, Android 13 and later
     if n is not None:
         tap("Allow")
-    check("shows the printers of the computer", wait("Virtual Colour Printer", 60) is not None)
+    check("shows the printers of the computer", wait("Printer Kaunter", 60) is not None)
     picture("2-printers")
 
     print("==== a shared PDF, on the Wi-Fi", flush=True)
@@ -215,9 +257,9 @@ def main(pc):
     shell("am start -f 0x10008000 -n test.printing/.Main")
     tap("id/destination_spinner", 60)
     picture("6-destinations")
-    if wait("Virtual Colour Printer", 10) is None:
+    if wait("Printer Kaunter", 10) is None:
         tap("All printers…")
-    tap("Virtual Colour Printer", 30)
+    tap("Printer Kaunter", 30)
     time.sleep(3)
     tap("id/expand_collapse_handle")
     picture("7-android-print")
@@ -285,6 +327,9 @@ def main(pc):
     time.sleep(3)
     picture("12-printer")
     print(shell("dumpsys meminfo app.jambatan | grep -E 'TOTAL PSS|TOTAL:'", check=False))
+    if RELEASE:
+        print("==== pictures for the README", flush=True)
+        for_readme(pc)
 
 
 computer = Computer()

@@ -3,6 +3,7 @@ package test.printing
 import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
@@ -46,6 +47,24 @@ class Main : Activity() {
         finish()
     }
 
+    /** Something to look at in a picture. */
+    private fun letter(c: Canvas) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        fun line(y: Float, size: Float, left: String, right: String = "") {
+            p.textSize = size
+            c.drawText(left, 60f, y, p)
+            c.drawText(right, c.width - 60f - p.measureText(right), y, p)
+        }
+        line(90f, 28f, "Invois")
+        line(118f, 12f, "Kedai Contoh", "No. 001")
+        c.drawLine(60f, 140f, c.width - 60f, 140f, p)
+        line(175f, 14f, "Kertas A4, 5 rim", "RM 75.00")
+        line(205f, 14f, "Dakwat hitam, 2 botol", "RM 58.00")
+        line(235f, 14f, "Sampul surat, 100 keping", "RM 22.00")
+        c.drawLine(60f, 255f, c.width - 60f, 255f, p)
+        line(285f, 16f, "Jumlah", "RM 155.00")
+    }
+
     private inner class OnePage : PrintDocumentAdapter() {
         private lateinit var attributes: PrintAttributes
 
@@ -57,7 +76,8 @@ class Main : Activity() {
         override fun onWrite(pages: Array<PageRange>, to: ParcelFileDescriptor, cancel: CancellationSignal, callback: WriteResultCallback) {
             val pdf = PrintedPdfDocument(this@Main, attributes)
             val page = pdf.startPage(0)
-            page.canvas.drawRect(50f, 50f, 200f, 200f, Paint().apply { color = Color.RED })
+            if (intent.getBooleanExtra("letter", false)) letter(page.canvas)
+            else page.canvas.drawRect(50f, 50f, 200f, 200f, Paint().apply { color = Color.RED })
             pdf.finishPage(page)
             FileOutputStream(to.fileDescriptor).use(pdf::writeTo)
             pdf.close()
